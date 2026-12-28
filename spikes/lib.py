@@ -60,7 +60,7 @@ def boot(name, memory):
             wait=True,
         )
     )
-    sh(machine, "pip install -q --root-user-action=ignore ipykernel numpy")
+    sh(machine, "pip install -q --root-user-action=ignore ipykernel numpy", 120)
     return machine
 
 

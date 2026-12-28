@@ -219,19 +219,20 @@ def s4():
     return result
 
 
-def points_under_load(mib, every, times):
-    machine, kernel = kernel_machine("s5", 2 * GIB)
+def rewriting_kernel(name, mib):
+    machine, kernel = kernel_machine(name, 2 * GIB)
     run(
         kernel,
         """
 import threading, time, numpy as np
 a = np.zeros(MIB * 1024 * 1024, dtype=np.uint8)
 chunks = 0
+stop = False
 def rewrite():
     global chunks
     size = 10 * 1024 * 1024
     due = time.monotonic()
-    while True:
+    while not stop:
         at = chunks % (MIB // 10) * size
         a[at:at + size] = chunks % 251
         chunks += 1
@@ -240,6 +241,11 @@ def rewrite():
 threading.Thread(target=rewrite, daemon=True).start()
 """.replace("MIB", str(mib)),
     )
+    return machine, kernel
+
+
+def points_under_load(mib, every, times):
+    machine, kernel = rewriting_kernel("s5", mib)
 
     def rate(seconds):
         before = int(run(kernel, "chunks"))
@@ -457,7 +463,50 @@ def s9():
     return rows
 
 
-SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9)}
+def s10():
+    """What gives back the room that points under load took."""
+    machine, kernel = rewriting_kernel("s10", 200)
+    rows = []
+
+    def note(what):
+        row = {
+            "after": what,
+            "available_mib": available_mib(),
+            "pool_used_mib": pool_used_mib(),
+        }
+        print(row, flush=True)
+        rows.append(row)
+
+    note("start")
+    points = []
+    for n in range(12):
+        points.append(capture(machine, f"s10-{n}", 120))
+        time.sleep(1.5)
+    note("12 points under load")
+    run(kernel, "stop = True")
+    time.sleep(10)
+    note("load stopped for 10 s")
+    for point in points:
+        client.point.remove(point)
+    time.sleep(10)
+    note("all points removed for 10 s")
+    _, ms = timed(lambda: client.machine.hibernate(machine, wait=True))
+    note(f"hibernated in {ms} ms")
+    _, ms = timed(lambda: client.machine.wake(machine, wait=True))
+    note(f"woken in {ms} ms")
+    kernel = attach(machine)
+    run(kernel, "int(a.sum())")
+    time.sleep(5)
+    note("all of its data read again")
+    remove(machine)
+    time.sleep(5)
+    note("machine removed")
+    return rows
+
+
+SPIKES = {
+    f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9, s10)
+}
 
 
 def main():

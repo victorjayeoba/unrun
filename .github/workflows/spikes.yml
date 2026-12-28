@@ -34,6 +34,8 @@ jobs:
           sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
           sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
       - name: Install virtax
+        env:
+          VIRTAX_PUT_AWAY: ${{ matrix.spike == 's2' && '8GiB' || '4GiB' }}
         run: |
           ci/install-virtax.sh
           source .virtax/env

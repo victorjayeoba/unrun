@@ -151,22 +151,23 @@ class Forwards:
 
     async def carry(self, reader, writer, port):
         try:
-            async with await self.client.inside.tunnel(
-                self.machine, port=port
-            ) as tunnel:
+            async with (
+                await self.client.inside.tunnel(self.machine, port=port) as tunnel,
+                asyncio.TaskGroup() as tasks,
+            ):
 
                 async def up():
                     while data := await reader.read(65536):
-                        await tunnel.send(virtax.Chunk(data))
+                        await tunnel.send(virtax.Chunk(bytes=data))
                     await tunnel.end()
 
-                sending = asyncio.create_task(up())
+                sending = tasks.create_task(up())
                 async for chunk in tunnel:
                     writer.write(chunk.bytes)
                     await writer.drain()
                 sending.cancel()
-        except (virtax.VirtaxError, ConnectionError) as error:
-            print(f"tunnel to {port}: {error!r}", flush=True)
+        except* (virtax.VirtaxError, ConnectionError) as errors:
+            print(f"tunnel to {port}: {errors.exceptions}", flush=True)
         finally:
             writer.close()
 

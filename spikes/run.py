@@ -31,7 +31,7 @@ from lib import (
 RESULTS = Path("results/spikes")
 GIB = virtax.GiB
 HOLD = (
-    "import numpy as np; "
+    "import numpy as np; a = None; "
     "a = np.random.default_rng(0).integers(0, 255, size={size}, dtype=np.uint8); a.nbytes"
 )
 
@@ -57,6 +57,7 @@ class Heartbeat:
         self.trips = []
         self.stopped = threading.Event()
         self.socket = zmq.Context.instance().socket(zmq.REQ)
+        self.socket.setsockopt(zmq.RCVTIMEO, 60_000)
         self.socket.connect(f"tcp://127.0.0.1:{kernel.hb_port}")
         self.thread = threading.Thread(target=self.beat)
 

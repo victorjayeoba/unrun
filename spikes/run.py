@@ -207,7 +207,7 @@ def s4():
 
 
 def s5():
-    """Points every 10 s while a cell rewrites 100 MB a second."""
+    """Points every 10 s, the last 6 kept, while a cell rewrites 100 MB a second."""
     machine, kernel = kernel_machine("s5", 2 * GIB)
     run(
         kernel,
@@ -234,28 +234,31 @@ threading.Thread(target=rewrite, daemon=True).start()
         time.sleep(seconds)
         return round((int(run(kernel, "chunks")) - before) / seconds * 10, 1)
 
-    quiet = rate(20)
-    pool_before = pool_used_mib()
+    quiet = rate(10)
     first = int(run(kernel, "chunks"))
     start = time.monotonic()
-    points, waits = [], []
+    points, rows = [], []
     for n in range(12):
         point, ms = timed(capture, machine, f"s5-{n}", 120)
         points.append(point)
-        waits.append(ms)
+        if len(points) > 6:
+            client.point.remove(points.pop(0))
+        row = {
+            "ready_ms": ms,
+            "available_mib": available_mib(),
+            "pool_used_mib": pool_used_mib(),
+        }
+        print(row, flush=True)
+        rows.append(row)
         time.sleep(max(0, start + (n + 1) * 10 - time.monotonic()))
     took = time.monotonic() - start
     loaded = round((int(run(kernel, "chunks")) - first) / took * 10, 1)
-    result = {
+    return {
         "mb_per_s_quiet": quiet,
         "mb_per_s_with_points": loaded,
-        "ready_ms": waits,
-        "pool_grew_mib": pool_used_mib() - pool_before,
+        "seconds": round(took),
+        "after_each_point": rows,
     }
-    remove(machine)
-    for point in points:
-        client.point.remove(point)
-    return result
 
 
 def s6():

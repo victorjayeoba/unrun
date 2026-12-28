@@ -1,6 +1,9 @@
 import pytest
 import virtax
+from helpers import connect_client, free_endpoints, running
 
+from unrun.proxy import Proxy
+from unrun.tree import Tree
 from unrun.vm import BASE, VirtaxMachines
 
 
@@ -27,6 +30,18 @@ def machines(shared_machines, cluster):
         if point.id not in before and point.name != BASE:
             shared_machines.remove_point(point.id)
     assert _ids(cluster) - before == set()
+
+
+@pytest.fixture
+def client(machines, tmp_path):
+    """A client of a kernel in a virtax machine, through the proxy."""
+    machine = machines.create_kernel("t-proxy", key="k")
+    tree = Tree(tmp_path / "tree.json")
+    proxy = Proxy(machines, tree, b"k", free_endpoints(), machine, kernel="t-proxy")
+    with running(proxy):
+        client = connect_client(proxy.listen, key="k")
+        yield client
+        client.stop_channels()
 
 
 def _ids(cluster):

@@ -45,3 +45,8 @@ def test_only_messages_signed_with_the_key_count_as_signed(session):
     assert wire.is_signed(frames, b"k")
     assert not wire.is_signed(frames, b"other")
     assert not wire.is_signed(changed, b"k")
+
+
+def test_a_message_that_is_not_jupyters_is_not_signed():
+    assert not wire.is_signed([b"id", b"hello"], b"k")
+    assert not wire.is_signed([b"id", wire.DELIM], b"k")

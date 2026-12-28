@@ -25,8 +25,10 @@ def parse(frames: list[bytes]) -> Msg:
 
 
 def is_signed(frames: list[bytes], key: bytes) -> bool:
-    at = frames.index(DELIM)
-    return hmac.compare_digest(frames[at + 1], _sign(frames[at + 2 : at + 6], key))
+    if DELIM not in frames:
+        return False
+    signature, *rest = frames[frames.index(DELIM) + 1 :] or [b""]
+    return hmac.compare_digest(signature, _sign(rest[:4], key))
 
 
 def serialize(msg: Msg, key: bytes) -> list[bytes]:

@@ -47,7 +47,7 @@ jobs:
       - name: Test
         run: |
           source .virtax/env
-          .venv/bin/pytest -v tests/live --durations=0
+          .venv/bin/pytest -v -rP tests/live --durations=0
       - name: What virtax logged
         if: failure()
         run: |

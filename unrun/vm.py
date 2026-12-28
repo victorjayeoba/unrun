@@ -42,8 +42,8 @@ class Machines(Protocol):
 def _vm_errors():
     try:
         yield
-    except virtax.VirtaxError as error:
-        raise VmError(str(error)) from error
+    except (virtax.VirtaxError, OSError) as error:
+        raise VmError(str(error) or type(error).__name__) from error
 
 
 class VirtaxMachines:
@@ -158,8 +158,7 @@ class VirtaxMachines:
     def remove(self, machine: str) -> None:
         for server in self._servers.pop(machine, []):
             self._loop.call_soon_threadsafe(server.close)
-        if self._client.machine.get(machine).phase != "hibernated":
-            self._client.machine.stop(machine, force=True, wait=True)
+        self._client.machine.stop(machine, force=True, wait=True)
         for disk in _once_let_go(self._client.machine.remove, machine).left:
             _once_let_go(self._client.disk.remove, disk)
 

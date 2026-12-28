@@ -1,7 +1,13 @@
+import asyncio
 import queue
+import socket
+import threading
 import time
+from contextlib import contextmanager
 
 from jupyter_client import BlockingKernelClient
+
+from unrun.vm import PORTS
 
 
 def connect_client(endpoints, key):
@@ -54,3 +60,37 @@ def reply_for(client, msg_id, timeout=60):
         if reply["parent_header"].get("msg_id") == msg_id:
             return reply["content"]
     raise TimeoutError(f"no reply within {timeout} s")
+
+
+@contextmanager
+def running(proxy):
+    """The proxy on a thread of its own, as it will be a process of its own."""
+    failure = []
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(proxy.run())
+
+    def serve():
+        try:
+            loop.run_until_complete(task)
+        except asyncio.CancelledError:
+            pass
+        except BaseException as error:
+            failure.append(error)
+        finally:
+            loop.run_until_complete(loop.shutdown_default_executor())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    yield
+    loop.call_soon_threadsafe(task.cancel)
+    thread.join(60)
+    assert not failure, failure
+    assert not thread.is_alive()
+
+
+def free_endpoints():
+    sockets = {name: socket.create_server(("127.0.0.1", 0)) for name in PORTS}
+    ports = {name: s.getsockname()[1] for name, s in sockets.items()}
+    for s in sockets.values():
+        s.close()
+    return {name: f"tcp://127.0.0.1:{port}" for name, port in ports.items()}

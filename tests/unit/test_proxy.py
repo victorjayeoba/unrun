@@ -1,0 +1,265 @@
+import base64
+import time
+
+import zmq
+from helpers import connect_client, reply_for, run, start
+from jupyter_client.session import Session
+
+SLEEP = "import time; time.sleep(300)"
+
+
+def eventually(check, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+def outputs(client, msg_id, timeout=10):
+    """The messages a request led to, up to its idle status."""
+    msgs = []
+    while True:
+        msg = client.get_iopub_msg(timeout=timeout)
+        if msg["parent_header"].get("msg_id") == msg_id:
+            msgs.append(msg)
+            if msg["content"].get("execution_state") == "idle":
+                return msgs
+
+
+def test_cells_run_through_the_proxy(client):
+    assert run(client, "1 + 1") == "2"
+
+
+def test_jupyters_own_client_takes_the_proxy_for_a_kernel(client):
+    client.wait_for_ready(timeout=20)
+
+
+def test_point_at_start_and_after_each_cell(client, fake):
+    run(client, "a = 1")
+    run(client, "b = 2")
+    eventually(lambda: fake.names().count("capture") == 3)
+    names = [args[-1] for name, *args in fake.calls if name == "capture"]
+    assert names == ["k-main-c0", "k-main-c1", "k-main-c2"]
+
+
+def test_silent_code_gets_no_point(client, fake):
+    run(client, "a = 1")
+    run(client, "a = 2", silent=True)
+    run(client, "a = 3", store_history=False)
+    assert run(client, "a") == "3"
+    eventually(lambda: fake.names().count("capture") == 3)
+
+
+def test_a_cell_sent_during_a_capture_waits_for_it(client, fake):
+    fake.capture_delay = 1.0
+    start(client, "import time; ended = time.time()")
+    began = float(run(client, "time.time() - ended"))
+    assert began >= 1.0
+
+
+def test_cells_sent_at_once_keep_their_order(client):
+    start(client, "order = [1]")
+    start(client, "order.append(2)")
+    start(client, "order.append(3)")
+    assert run(client, "order") == "[1, 2, 3]"
+
+
+def test_a_failed_cell_stops_the_cells_sent_after_it(client):
+    failed = start(client, "import time; time.sleep(0.5); 1 / 0")
+    after = start(client, "ran = True")
+    assert reply_for(client, failed)["status"] == "error"
+    assert reply_for(client, after)["status"] == "aborted"
+    assert run(client, "'ran' in globals()") == "False"
+
+
+def test_a_widget_message_reaches_a_running_cell(client):
+    run(
+        client,
+        "import asyncio; heard = asyncio.Event()\n"
+        "def target(comm, msg): comm.on_msg(lambda msg: heard.set())\n"
+        "get_ipython().kernel.comm_manager.register_target('t', target)",
+    )
+    content = {"comm_id": "c", "target_name": "t", "data": {}}
+    client.shell_channel.send(client.session.msg("comm_open", content))
+    cell = start(client, "await asyncio.wait_for(heard.wait(), 5)")
+    start(client, "'a cell that waits'")
+    time.sleep(0.5)
+    client.shell_channel.send(
+        client.session.msg("comm_msg", {"comm_id": "c", "data": {}})
+    )
+    assert reply_for(client, cell)["status"] == "ok"
+
+
+def test_unrun_goes_back_before_the_last_cell(client, fake, tree):
+    run(client, "a = 1")
+    run(client, "a = 2")
+    assert run(client, "%unrun") == "back to before cell 2"
+    assert run(client, "%unrun") == "back to before cell 1"
+    points = [args[0] for name, *args in fake.calls if name == "start_from"]
+    captured = [p.id for p in tree.points("main")]
+    assert points[1:] == captured
+    assert run(client, "'a' in globals()") == "False"
+
+
+def test_unrun_removes_what_it_left_behind(client, fake, proxy):
+    run(client, "a = 1")
+    run(client, "%unrun")
+    eventually(lambda: "remove_point" in fake.names())
+    assert ("remove", "m1") in fake.calls
+    assert fake.names().index("remove") > fake.names().index("connect", 2)
+
+
+def test_unrun_to_a_cell_number(client, tree):
+    for n in range(1, 4):
+        run(client, f"v = {n}")
+    assert run(client, "%unrun 2") == "back to before cell 2"
+    assert [p.cell for p in tree.points("main")] == [0, 1]
+
+
+def test_unrun_with_nothing_to_go_back_to(client, fake):
+    assert "nothing to undo" in run(client, "%unrun")
+    assert "no point before cell 99" in run(client, "%unrun 99")
+    assert "no point that is 60 s old" in run(client, "%unrun 1m")
+    assert "%unrun takes" in run(client, "%unrun banana")
+    assert "start_from" not in fake.names()
+    assert run(client, "1 + 1") == "2"
+
+
+def test_a_refused_command_is_an_error_like_any_other(client):
+    refused = start(client, "%unrun 99")
+    after = start(client, "ran = True")
+    reply = reply_for(client, refused)
+    assert (reply["status"], reply["evalue"]) == ("error", "no point before cell 99")
+    assert reply_for(client, after)["status"] == "aborted"
+
+
+def test_unrun_takes_back_a_running_cell(client, tree):
+    run(client, "a = 1")
+    running = start(client, SLEEP)
+    time.sleep(0.5)
+    undo = start(client, "%unrun")
+    assert reply_for(client, running)["ename"] == "Rewound"
+    assert reply_for(client, undo)["status"] == "ok"
+    assert run(client, "1 + 1") == "2"
+    assert [p.cell for p in tree.points("main")][:2] == [0, 1]
+
+
+def test_unrun_waits_its_turn_behind_other_cells(client):
+    first = start(client, "import time; time.sleep(0.5); a = 1")
+    second = start(client, "b = 2")
+    undo = start(client, "%unrun")
+    assert reply_for(client, first)["status"] == "ok"
+    assert reply_for(client, second)["status"] == "ok"
+    msgs = outputs(client, undo)
+    assert msgs[1]["content"]["text"] == "back to before cell 2\n"
+
+
+def test_a_failed_undo_leaves_the_kernel_as_it_was(client, fake):
+    run(client, "a = 1")
+    for step in ("start_from", "connect"):
+        fake.fail_next.add(step)
+        assert f"{step} failed" in run(client, "%unrun")
+        assert run(client, "a") == "1"
+
+
+def test_a_failed_capture_warns_and_does_not_block(client, fake):
+    fake.fail_next.add("capture")
+    assert run(client, "a = 1") == ""
+    shown = run(client, "a")
+    assert "after cell 1" in shown and "capture failed" in shown
+    assert shown.endswith("1")
+    assert run(client, "a") == "1"
+
+
+def test_a_point_that_could_not_be_stored_is_forgotten(client, fake, tree):
+    run(client, "a = 1")
+    eventually(lambda: fake.names().count("settle") == 2)
+    fake.fail_next.add("settle")
+    run(client, "a = 2")
+    eventually(lambda: fake.names().count("settle") == 3)
+    run(client, "a = 3")
+    assert "no point before cell 3" in run(client, "%unrun")
+
+
+def test_a_dead_kernel_ends_the_cell_and_unrun_recovers(client, proxy, fake):
+    proxy.dead_after = 1.0
+    run(client, "a = 1")
+    stuck = start(client, SLEEP)
+    time.sleep(0.5)
+    fake.kill_kernel()
+    reply = reply_for(client, stuck)
+    assert reply["ename"] == "KernelDied"
+    assert "%unrun" in reply["evalue"]
+    assert run(client, "%unrun") == "back to before cell 2"
+    assert run(client, "1 + 1") == "2"
+
+
+def test_a_busy_kernel_is_not_dead(client, proxy):
+    proxy.dead_after = 1.0
+    busy = "import time; end = time.time() + 3\nwhile time.time() < end: pass\n'done'"
+    assert run(client, busy) == "'done'"
+
+
+def test_interrupt_request_stops_the_cell(client):
+    cell = start(client, SLEEP)
+    time.sleep(0.5)
+    client.control_channel.send(client.session.msg("interrupt_request"))
+    assert reply_for(client, cell, timeout=10)["ename"] == "KeyboardInterrupt"
+
+
+def test_a_cell_can_ask_for_input(client):
+    def answer(msg):
+        client.input("Victor")
+
+    assert (
+        run(client, "input('name? ')", allow_stdin=True, stdin_hook=answer)
+        == "'Victor'"
+    )
+
+
+def test_binary_output_passes_through(client):
+    cell = start(
+        client,
+        "from IPython.display import Image, display\n"
+        "display(Image(data=bytes(range(256)) * 64, format='png'))",
+    )
+    shown = [m for m in outputs(client, cell) if m["msg_type"] == "display_data"]
+    image = base64.b64decode(shown[0]["content"]["data"]["image/png"])
+    assert image == bytes(range(256)) * 64
+
+
+def test_thousands_of_messages_all_arrive(client):
+    cell = start(
+        client,
+        "import sys\n"
+        "for n in range(5000): sys.stdout.write(f'{n}\\n'); sys.stdout.flush()",
+    )
+    text = "".join(m["content"].get("text", "") for m in outputs(client, cell, 30))
+    assert text.split() == [str(n) for n in range(5000)]
+
+
+def test_unsigned_messages_are_dropped(client, proxy, fake):
+    run(client, "a = 1")
+    stranger = Session(key=b"wrong")
+    with zmq.Context() as context, context.socket(zmq.DEALER) as shell:
+        shell.linger = 1000
+        shell.connect(proxy.listen["shell"])
+        shell.send_multipart([b"garbage"])
+        for code in ("%unrun", "a = 2"):
+            request = stranger.msg("execute_request", {"code": code})
+            shell.send_multipart(stranger.serialize(request))
+        time.sleep(0.5)
+    assert run(client, "a") == "1"
+    assert "start_from" not in fake.names()
+
+
+def test_tree_shows_the_points(client):
+    run(client, "a = 1")
+    assert run(client, "%tree") == "main: start, cell 1"
+
+
+def test_two_clients_share_the_kernel(client, proxy):
+    run(client, "a = 1")
+    other = connect_client(proxy.listen, key="k")
+    assert run(other, "a") == "1"
+    other.stop_channels()

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import queue
 import subprocess
 import threading
 import time
@@ -164,8 +165,8 @@ class Forwards:
                     writer.write(chunk.bytes)
                     await writer.drain()
                 sending.cancel()
-        except (virtax.VirtaxError, ConnectionError):
-            pass
+        except (virtax.VirtaxError, ConnectionError) as error:
+            print(f"tunnel to {port}: {error!r}", flush=True)
         finally:
             writer.close()
 
@@ -178,8 +179,23 @@ def attach(machine, wait=True):
     )
     kernel.start_channels()
     if wait:
-        kernel.wait_for_ready(timeout=60)
+        answers(kernel)
     return kernel
+
+
+def answers(kernel, timeout=60):
+    # jupyter_client's own wait takes a kernel for dead when its first heartbeat
+    # needs more than a second.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        kernel.kernel_info()
+        try:
+            kernel.get_shell_msg(timeout=1)
+            kernel.get_iopub_msg(timeout=0.2)
+            return
+        except queue.Empty:
+            pass
+    raise TimeoutError(f"the kernel did not answer within {timeout}s")
 
 
 def run(kernel, code, timeout=120):

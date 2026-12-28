@@ -1,5 +1,6 @@
 """What virtax points can do for a live Python kernel. Usage: run.py [s1 s3 ...]"""
 
+import faulthandler
 import json
 import statistics
 import sys
@@ -36,9 +37,11 @@ HOLD = (
 
 
 def kernel_machine(name, memory):
-    machine = boot(name, memory)
-    launch_kernel(machine)
-    return machine, attach(machine)
+    machine, boot_ms = timed(boot, name, memory)
+    _, launch_ms = timed(launch_kernel, machine)
+    kernel, attach_ms = timed(attach, machine)
+    print(f"{name}: {boot_ms=} {launch_ms=} {attach_ms=}", flush=True)
+    return machine, kernel
 
 
 def timed(call, *args):
@@ -350,6 +353,7 @@ SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5, s6, s7a, s7b, s7c)}
 
 
 def main():
+    faulthandler.dump_traceback_later(30, repeat=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
     failed = False
     for name in sys.argv[1:] or SPIKES:

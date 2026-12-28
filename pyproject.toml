@@ -4,11 +4,15 @@ version = "0.1.0"
 description = "Undo, branches and mid-cell rewind for Jupyter, on virtax machines"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["jupyter_client==8.*"]
+dependencies = ["jupyter_client==8.*", "virtax==0.1.25"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["ipykernel", "pytest"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+pythonpath = ["tests"]
+testpaths = ["tests/unit"]

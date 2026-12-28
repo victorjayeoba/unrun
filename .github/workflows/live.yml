@@ -1,0 +1,57 @@
+name: live
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv .venv
+      - run: .venv/bin/pip install -q -e . --group dev
+      - run: .venv/bin/pytest -v
+
+  virtax:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host
+        run: |
+          uname -r
+          lscpu | grep -E 'Model name|^CPU\(s\)|Hypervisor'
+          free -h
+          # The pool, the put-away file and the 20 GiB virtax keeps free.
+          [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 62 ]
+          # Docker drops forwarded packets, which would leave the machines without internet.
+          sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+          sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+      - name: Install unrun
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e . --group dev
+      - name: Install virtax
+        env:
+          VIRTAX_PUT_AWAY: 4GiB
+        run: ci/install-virtax.sh
+      - name: Test
+        run: |
+          source .virtax/env
+          .venv/bin/pytest -v tests/live --durations=0
+      - name: What virtax logged
+        if: failure()
+        run: |
+          source .virtax/env || true
+          vx machine list || true
+          vx cluster pool || true
+          sudo journalctl -u virtax-worker --no-pager -n 80 || true

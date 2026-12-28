@@ -1,0 +1,248 @@
+import asyncio
+import json
+import logging
+import threading
+import time
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Protocol
+
+import virtax
+
+log = logging.getLogger("unrun")
+
+IMAGE = "docker.io/library/python:3.12-slim"
+PACKAGES = "ipykernel numpy pandas"
+BASE = "unrun-base"
+CPUS = 2
+MEMORY = 2 * 1024**3
+PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
+
+Endpoints = dict[str, str]
+
+
+class VmError(Exception):
+    """Something virtax could not do, in words for the user."""
+
+
+class Machines(Protocol):
+    def create_kernel(self, name: str, key: str) -> str: ...
+    def capture(self, machine: str, name: str) -> str: ...
+    def settle(self, point: str) -> None: ...
+    def start_from(self, point: str, name: str) -> str: ...
+    def connect(self, machine: str) -> Endpoints: ...
+    def interrupt(self, machine: str) -> None: ...
+    def hibernate(self, machine: str) -> None: ...
+    def wake(self, machine: str) -> None: ...
+    def remove(self, machine: str) -> None: ...
+    def remove_point(self, point: str) -> None: ...
+
+
+@contextmanager
+def _vm_errors():
+    try:
+        yield
+    except virtax.VirtaxError as error:
+        raise VmError(str(error)) from error
+
+
+class VirtaxMachines:
+    """Kernels in virtax machines. Reads VIRTAX_API and VIRTAX_API_KEY."""
+
+    @_vm_errors()
+    def __init__(self):
+        self._client = virtax.Client()
+        networks = self._client.network.list(name="unrun")
+        network = networks[0] if networks else self._client.network.create(name="unrun")
+        self._nets = [virtax.NetDevice(name="eth0", network=network.id)]
+        self._servers: dict[str, list[asyncio.Server]] = {}
+        self._tunnels: virtax.AsyncClient | None = None
+        self._loop = asyncio.new_event_loop()
+        threading.Thread(target=self._loop.run_forever, daemon=True).start()
+
+    @_vm_errors()
+    def base(self) -> str:
+        """The point every kernel starts from. The first call on a cluster makes it."""
+        for point in self._client.point.list(name=BASE):
+            if not point.failed:
+                return point.id
+        machine = _arrived(
+            self._client.machine.create(
+                self._client.image.oci(IMAGE),
+                name=BASE,
+                cpus=CPUS,
+                memory=MEMORY,
+                command=["sleep"],
+                args=["infinity"],
+                devices=self._nets,
+                wait=True,
+            )
+        )
+        try:
+            self._sh(machine, f"pip install -q --root-user-action=ignore {PACKAGES}")
+            point = self._client.machine.capture(machine, name=BASE).id
+            self.settle(point)
+        finally:
+            self.remove(machine)
+        return point
+
+    @_vm_errors()
+    def create_kernel(self, name: str, key: str) -> str:
+        machine = self.start_from(self.base(), name)
+        connection = {
+            "ip": "127.0.0.1",
+            "transport": "tcp",
+            "key": key,
+            "signature_scheme": "hmac-sha256",
+            **{f"{channel}_port": port for channel, port in PORTS.items()},
+        }
+        self._client.fs.write(
+            machine, "/run/unrun/connection.json", json.dumps(connection).encode()
+        )
+        launch = (
+            "echo $$ > /run/unrun/pid; "
+            "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
+        )
+        self._client.inside.exec(
+            machine, ["sh", "-c", launch], keep=True, as_="kernel"
+        ).close()
+        listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
+        self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)
+        return machine
+
+    @_vm_errors()
+    def capture(self, machine: str, name: str) -> str:
+        """Returns once the snapshot is taken, some time before the point is ready."""
+        point = self._client.machine.capture(machine, name=name)
+        # The call answers before the worker takes the snapshot. The point's disk is
+        # ready once it has, and only then may the machine go on to other work.
+        disk = point.disks[0].disk
+        try:
+            _wait(lambda: _ready(self._client.disk.get(disk)), 30, "the snapshot")
+        except VmError:
+            self._client.point.remove(point)
+            raise
+        return point.id
+
+    @_vm_errors()
+    def settle(self, point: str) -> None:
+        """Waits until the point no longer needs the machine it was taken of."""
+        _wait(lambda: _ready(self._client.point.get(point)), 300, "storing the point")
+
+    @_vm_errors()
+    def start_from(self, point: str, name: str) -> str:
+        start = self._client.image.point(point)
+        return _arrived(
+            self._client.machine.create(start, name=name, devices=self._nets, wait=True)
+        )
+
+    @_vm_errors()
+    def connect(self, machine: str) -> Endpoints:
+        """Local ports that reach the kernel, for as long as the machine is there."""
+        listening = asyncio.run_coroutine_threadsafe(self._listen(machine), self._loop)
+        return listening.result(30)
+
+    @_vm_errors()
+    def interrupt(self, machine: str) -> None:
+        self._sh(machine, "kill -INT $(cat /run/unrun/pid)")
+
+    @_vm_errors()
+    def hibernate(self, machine: str) -> None:
+        _arrived(self._client.machine.hibernate(machine, wait=True))
+
+    @_vm_errors()
+    def wake(self, machine: str) -> None:
+        _arrived(self._client.machine.wake(machine, wait=True))
+
+    @_vm_errors()
+    def remove(self, machine: str) -> None:
+        for server in self._servers.pop(machine, []):
+            self._loop.call_soon_threadsafe(server.close)
+        if self._client.machine.get(machine).phase != "hibernated":
+            self._client.machine.stop(machine, force=True, wait=True)
+        for disk in _once_let_go(self._client.machine.remove, machine).left:
+            _once_let_go(self._client.disk.remove, disk)
+
+    @_vm_errors()
+    def remove_point(self, point: str) -> None:
+        self._client.point.remove(point)
+
+    def _sh(self, machine: str, script: str, timeout: float = 300) -> None:
+        out = bytearray()
+        command = self._client.inside.exec(
+            machine, ["sh", "-c", script], timeout=timedelta(seconds=timeout)
+        )
+        with command:
+            command.end()
+            for event in command:
+                if isinstance(event, (virtax.Output, virtax.Errors)):
+                    out += event.bytes
+                elif isinstance(event, virtax.Exited) and event.code:
+                    raise VmError(out.decode()[-500:].strip() or f"exit {event.code}")
+
+    async def _listen(self, machine: str) -> Endpoints:
+        self._tunnels = self._tunnels or virtax.AsyncClient()
+        endpoints = {}
+        for channel, port in PORTS.items():
+
+            async def carry(reader, writer, port=port):
+                await self._carry(machine, port, reader, writer)
+
+            server = await asyncio.start_server(carry, "127.0.0.1", 0)
+            self._servers.setdefault(machine, []).append(server)
+            endpoints[channel] = f"tcp://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        return endpoints
+
+    async def _carry(self, machine, port, reader, writer) -> None:
+        try:
+            async with (
+                await self._tunnels.inside.tunnel(machine, port=port) as tunnel,
+                asyncio.TaskGroup() as tasks,
+            ):
+
+                async def send():
+                    while data := await reader.read(65536):
+                        await tunnel.send(virtax.Chunk(bytes=data))
+                    await tunnel.end()
+
+                sending = tasks.create_task(send())
+                async for chunk in tunnel:
+                    writer.write(chunk.bytes)
+                    await writer.drain()
+                sending.cancel()
+        except* (virtax.VirtaxError, ConnectionError) as errors:
+            log.info("tunnel to port %s of %s: %s", port, machine, errors.exceptions)
+        finally:
+            writer.close()
+
+
+def _arrived(arrival) -> str:
+    if not isinstance(arrival, virtax.Arrived):
+        raise VmError(f"the machine did not get there: {arrival}")
+    return arrival.machine.id
+
+
+def _ready(thing) -> bool:
+    if thing.failed:
+        raise VmError(thing.failed)
+    return thing.ready
+
+
+def _wait(done, seconds: float, what: str) -> None:
+    deadline = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > deadline:
+            raise VmError(f"{what} took longer than {seconds} s")
+        time.sleep(0.02)
+
+
+def _once_let_go(remove, thing, seconds: float = 10):
+    """A machine's disks stay in use for a moment after it stops."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return remove(thing)
+        except virtax.Conflict:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)

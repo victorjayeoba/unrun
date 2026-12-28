@@ -73,7 +73,7 @@ A cell sets `x = 'before'` and writes 256 MiB, a capture is asked for, and after
 
 The first two only say that the cluster has agreed to the capture. The worker takes it a little later, so a cell started on either ends up inside the snapshot that was meant to come before it.
 
-The three long waits are probably the SDK's: `disk.ready` follows events and looks for itself only every 3 seconds, so an event it misses costs that long. unrun asks for the disk's state itself instead.
+The three long waits are probably the SDK's: `disk.ready` follows events and looks for itself only every 3 seconds, so an event it misses costs that long. unrun will ask for the disk's state itself instead.
 
 ## s5: points while a cell is busy
 
@@ -88,7 +88,7 @@ A thread in the kernel rewrites one large array at 100 MB a second, round and ro
 | Host memory available | 11.6 GiB after the first point, 1.8 GiB after the twelfth |
 | Pool used | 2.1 GiB after the first point, 13.3 GiB after the twelfth |
 
-Removing old points did not give their memory back while the machine ran on. An earlier run that kept all twelve ended with the test process gone and no result.
+Removing old points did not give their memory back while the machine ran on. An earlier run that kept all twelve died without a result. GitHub has no log of it, so running out of memory is the likely cause and not a proven one.
 
 **s5b, 200 MiB rewritten, a point every 3 s, thirty points**
 
@@ -120,29 +120,13 @@ A cell counts in a loop and appends every number to a list. A point is taken whi
 
 virtax's host module allows 64 layers of memory. One machine was captured 89 and another 100 times without meeting that limit, so the worker must merge layers while points still hold them.
 
-## s10: getting the room back
-
-A cell rewrites 200 MiB at 100 MB/s while twelve points are taken and kept.
-
-| After | Host memory available | Pool used |
-|---|---|---|
-| the start | 12.9 GiB | 0.4 GiB |
-| twelve points | 10.2 GiB | 5.1 GiB |
-| the cell stopped, 10 s | 10.2 GiB | 5.2 GiB |
-| all twelve points removed, 10 s | 12.3 GiB | 1.8 GiB |
-| hibernated, which took 1.1 s | 13.2 GiB | 2.2 GiB |
-| woken, which took 0.2 s | 12.1 GiB | 2.1 GiB |
-| the machine removed | 12.8 GiB | 0 |
-
-Not tested: whether the room also comes back when one older point is kept, such as the one before the cell.
-
 ## s8: the instant of the snapshot
 
 A thread in the kernel notes the time every millisecond. The last note that a machine from the point shares with the original is the instant of the snapshot. The original's next note shows how long it was paused.
 
 | New data since the last point | Snapshot taken | Paused for | The point's disk is ready | The point is ready |
 |---|---|---|---|---|
-| none | 7 ms | 305 ms | 285 ms | 1,563 ms |
+| only the kernel itself, its first point | 7 ms | 305 ms | 285 ms | 1,563 ms |
 | 1 GiB | 12 ms | 598 ms | 614 ms | 3,321 ms |
 | 2 GiB | 14 ms | 1,199 ms | 1,228 ms | 6,752 ms |
 
@@ -161,3 +145,19 @@ A kernel holding 2 GiB that do not change reads all of it three times after each
 | 4 | 1.15 s | 0.87 s | 0.86 s |
 
 New data is slow to read once, after the first point that holds it. After that a point adds about 0.3 s to the next read of 2 GiB.
+
+## s10: getting the room back
+
+A cell rewrites 200 MiB at 100 MB/s while twelve points are taken and kept.
+
+| After | Host memory available | Pool used |
+|---|---|---|
+| the start | 12.9 GiB | 0.4 GiB |
+| twelve points | 10.2 GiB | 5.1 GiB |
+| the cell stopped, 10 s | 10.2 GiB | 5.2 GiB |
+| all twelve points removed, 10 s | 12.3 GiB | 1.8 GiB |
+| hibernated, which took 1.1 s | 13.2 GiB | 2.2 GiB |
+| woken, which took 0.2 s | 12.1 GiB | 2.1 GiB |
+| the machine removed | 12.8 GiB | 0 |
+
+Not tested: whether the room also comes back when one older point is kept, such as the one before the cell.

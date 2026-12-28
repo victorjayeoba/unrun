@@ -3,6 +3,7 @@ import subprocess
 import sys
 import time
 
+from helpers import wait_until_listening
 from jupyter_client.connect import write_connection_file
 
 from unrun.vm import PORTS, VmError
@@ -16,6 +17,7 @@ class FakeMachines:
         self.calls = []
         self.capture_delay = 0.0
         self.settle_delay = 0.0
+        self.start_delay = 0.0
         self.fail_next = set()
         self._folder = folder
         self._kernels = {}
@@ -52,6 +54,7 @@ class FakeMachines:
 
     def start_from(self, point, name):
         self._called("start_from", point, name)
+        time.sleep(self.start_delay)
         return self._launch()
 
     def connect(self, machine):
@@ -84,4 +87,5 @@ class FakeMachines:
             stderr=subprocess.DEVNULL,
         )
         self._kernels[machine] = process, info
+        wait_until_listening(info[f"{channel}_port"] for channel in PORTS)
         return machine

@@ -50,3 +50,8 @@ def test_only_messages_signed_with_the_key_count_as_signed(session):
 def test_a_message_that_is_not_jupyters_is_not_signed():
     assert not wire.is_signed([b"id", b"hello"], b"k")
     assert not wire.is_signed([b"id", wire.DELIM], b"k")
+
+
+def test_text_that_is_not_utf_8_can_be_read():
+    frames = [wire.DELIM, b"sig", b"{}", b"{}", b"{}", b'{"text": "caf\xe9"}']
+    assert wire.parse(frames).content["text"].startswith("caf")

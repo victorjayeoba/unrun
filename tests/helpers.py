@@ -14,6 +14,7 @@ def connect_client(endpoints, key):
     ports = {
         f"{name}_port": int(url.rsplit(":", 1)[1]) for name, url in endpoints.items()
     }
+    wait_until_listening(ports.values())
     client = BlockingKernelClient()
     client.load_connection_info(
         {"ip": "127.0.0.1", "transport": "tcp", "key": key, **ports}
@@ -32,7 +33,7 @@ def connect_client(endpoints, key):
     raise TimeoutError("the kernel did not answer")
 
 
-def run(client, code, timeout=60, **options):
+def run(client, code, timeout=30, **options):
     """What the cell showed: its output, its result and its error."""
     shown = []
 
@@ -53,7 +54,7 @@ def start(client, code):
     return client.execute(code)
 
 
-def reply_for(client, msg_id, timeout=60):
+def reply_for(client, msg_id, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         reply = client.get_shell_msg(timeout=timeout)
@@ -94,3 +95,16 @@ def free_endpoints():
     for s in sockets.values():
         s.close()
     return {name: f"tcp://127.0.0.1:{port}" for name, port in ports.items()}
+
+
+def wait_until_listening(ports, seconds=20):
+    """A socket that connects too early retries later, and input() fails until then."""
+    deadline = time.monotonic() + seconds
+    for port in ports:
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port)).close()
+                break
+            except OSError:
+                assert time.monotonic() < deadline, f"nothing listens on {port}"
+                time.sleep(0.02)

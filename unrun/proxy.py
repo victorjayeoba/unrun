@@ -14,6 +14,11 @@ from unrun.vm import Endpoints, Machines, VmError
 
 log = logging.getLogger("unrun")
 
+# Seconds an undo may take to start its machine.
+START_LIMIT = 60
+# Seconds between a cell's reply and its idle status before the other counts as lost.
+LAST_WORD = 5
+
 LAB_SOCKETS = {
     "shell": zmq.ROUTER,
     "control": zmq.ROUTER,
@@ -36,10 +41,11 @@ class Cell:
 
     request: wire.Msg
     replied: bool = False
+    idle: bool = False
     failed: bool = False
     over: bool = False
-    # Whether the kernel ran it to its end, so that a point of it is worth taking.
-    finished: bool = False
+    # Ended by the proxy, so the kernel is not in the state after it.
+    cut_off: bool = False
 
     @property
     def id(self) -> str:
@@ -75,7 +81,8 @@ class Proxy:
         self._name = kernel
         self._branch = branch
         self._session = uuid.uuid4().hex
-        self._last_cell = 0
+        # The last cell the kernel was given, and the last one it got to the end of.
+        self._last_cell = self._done_cell = 0
         self._running: Cell | None = None
         self._waiting: deque[tuple[wire.Msg, list[bytes]]] = deque()
         self._settling: dict[str, asyncio.Task] = {}
@@ -135,6 +142,9 @@ class Proxy:
             text, self._warning = self._warning, ""
             await self._publish(request, "stream", {"name": "stderr", "text": text})
         cell = self._running = Cell(request)
+        if cell.numbered:
+            # The kernel says so too, but an undo may come before that.
+            self._last_cell = self._done_cell + 1
         await self._kernel["shell"].send_multipart(frames)
         while not cell.over:
             await self._hear_news()
@@ -144,7 +154,8 @@ class Proxy:
         self._running = None
         if cell.failed:
             await self._skip_waiting(after=request)
-        if cell.finished and cell.numbered:
+        if cell.numbered and not cell.cut_off:
+            self._done_cell = self._last_cell
             await self._take_point()
 
     async def _hear_news(self) -> None:
@@ -162,14 +173,14 @@ class Proxy:
 
     async def _end(self, cell: Cell, ename: str, evalue: str) -> None:
         """Ends a cell that its kernel will not end."""
-        cell.over = True
+        cell.over = cell.cut_off = True
         await self._fail(cell.request, ename, evalue)
         self._news.set()
 
     # Points
 
     async def _take_point(self) -> None:
-        cell, at = self._last_cell, time.time()
+        cell, at = self._done_cell, time.time()
         name = f"{self._name}-{self._branch}-c{cell}"
         try:
             point = await self._vm(self._machines.capture, self._machine, name)
@@ -188,6 +199,7 @@ class Proxy:
         except VmError as error:
             log.warning("point %s was not kept: %s", point, error)
             self._tree.remove(point)
+            await self._tidy(self._machines.remove_point, point)
         del self._settling[point]
 
     async def _undo(self, command: magics.Command) -> str:
@@ -214,8 +226,7 @@ class Proxy:
         """Replaces the machine by a new one that carries on from the point."""
         self._connected.clear()
         try:
-            name = f"{self._name}-{self._branch}"
-            machine = await self._vm(self._machines.start_from, point.id, name)
+            machine = await self._start_from(point)
             try:
                 kernel, tasks = await self._connect(machine)
             except VmError:
@@ -229,11 +240,30 @@ class Proxy:
         if cell := self._running:
             if not cell.over:
                 await self._end(cell, "Rewound", "%unrun took this cell back")
-            cell.finished = cell.failed = False
-        self._last_cell = point.cell
+            cell.cut_off, cell.failed = True, False
+        self._last_cell = self._done_cell = point.cell
         dropped = self._tree.drop_after(self._branch, point.id)
         self._tree.set_branch(self._branch, machine)
         self._tasks.create_task(self._clear_away(left, dropped))
+
+    async def _start_from(self, point: Point) -> str:
+        name = f"{self._name}-{self._branch}"
+        start = self._vm(self._machines.start_from, point.id, name)
+        starting = self._tasks.create_task(_outcome(start))
+        done, _ = await asyncio.wait([starting], timeout=START_LIMIT)
+        if not done:
+            self._tasks.create_task(self._discard(starting))
+            raise VmError(f"starting the machine took longer than {START_LIMIT} s")
+        machine, error = starting.result()
+        if error:
+            raise error
+        return machine
+
+    async def _discard(self, starting: asyncio.Task) -> None:
+        """Removes a machine that came too late."""
+        machine, _ = await starting
+        if machine:
+            await self._tidy(self._machines.remove, machine)
 
     async def _clear_away(self, machine: str, points: list[Point]) -> None:
         # A point fails when the machine it was taken of goes before it has settled.
@@ -296,8 +326,11 @@ class Proxy:
         sockets = {name: self._context.socket(kind) for name, kind in kinds.items()}
         for socket in sockets.values():
             socket.linger = 0
-        # Without this, a cell that prints a lot would lose some of what it prints.
-        sockets["iopub"].hwm = 0
+            # No limit: at one, iopub drops output and a dead kernel's heartbeat blocks.
+            socket.hwm = 0
+            if socket.type == zmq.ROUTER:
+                # Lets a page that reconnects take over from its old connection.
+                socket.router_handover = 1
         return sockets
 
     async def _connect(self, machine: str) -> tuple[dict, list[asyncio.Task]]:
@@ -379,10 +412,18 @@ class Proxy:
                 cell.replied = True
                 cell.failed = msg.content["status"] == "error"
             case "status" if msg.content["execution_state"] == "idle":
-                cell.finished = True
-        if cell.replied and cell.finished and not cell.over:
-            cell.over = True
-            self._news.set()
+                cell.idle = True
+            case _:
+                return
+        if cell.replied and cell.idle:
+            self._close_cell(cell)
+        elif cell.replied or cell.idle:
+            loop = asyncio.get_running_loop()
+            loop.call_later(LAST_WORD, self._close_cell, cell)
+
+    def _close_cell(self, cell: Cell) -> None:
+        cell.over = True
+        self._news.set()
 
     async def _answer_heartbeat(self) -> None:
         # Jupyter would restart the kernel if this stopped while machines change.
@@ -407,9 +448,16 @@ class Proxy:
 
 def _is_ours(request: wire.Msg) -> bool:
     try:
-        return magics.parse(request.content["code"]) is not None
+        return magics.parse(request.content.get("code", "")) is not None
     except ValueError:
         return True
+
+
+async def _outcome(call) -> tuple[str | None, VmError | None]:
+    try:
+        return await call, None
+    except VmError as error:
+        return None, error
 
 
 def _close(sockets: dict[str, zmq.asyncio.Socket]) -> None:

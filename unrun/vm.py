@@ -89,25 +89,11 @@ class VirtaxMachines:
     @_vm_errors()
     def create_kernel(self, name: str, key: str) -> str:
         machine = self.start_from(self.base(), name)
-        connection = {
-            "ip": "127.0.0.1",
-            "transport": "tcp",
-            "key": key,
-            "signature_scheme": "hmac-sha256",
-            **{f"{channel}_port": port for channel, port in PORTS.items()},
-        }
-        self._client.fs.write(
-            machine, "/run/unrun/connection.json", json.dumps(connection).encode()
-        )
-        launch = (
-            "echo $$ > /run/unrun/pid; "
-            "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
-        )
-        self._client.inside.exec(
-            machine, ["sh", "-c", launch], keep=True, as_="kernel"
-        ).close()
-        listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
-        self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)
+        try:
+            self._launch_kernel(machine, key)
+        except (VmError, virtax.VirtaxError):
+            self.remove(machine)
+            raise
         return machine
 
     @_vm_errors()
@@ -119,7 +105,7 @@ class VirtaxMachines:
         disk = point.disks[0].disk
         try:
             _wait(lambda: _ready(self._client.disk.get(disk)), 30, "the snapshot")
-        except VmError:
+        except (VmError, virtax.VirtaxError):
             self._client.point.remove(point)
             raise
         return point.id
@@ -166,6 +152,27 @@ class VirtaxMachines:
     def remove_point(self, point: str) -> None:
         self._client.point.remove(point)
 
+    def _launch_kernel(self, machine: str, key: str) -> None:
+        connection = {
+            "ip": "127.0.0.1",
+            "transport": "tcp",
+            "key": key,
+            "signature_scheme": "hmac-sha256",
+            **{f"{channel}_port": port for channel, port in PORTS.items()},
+        }
+        self._client.fs.write(
+            machine, "/run/unrun/connection.json", json.dumps(connection).encode()
+        )
+        launch = (
+            "echo $$ > /run/unrun/pid; "
+            "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
+        )
+        self._client.inside.exec(
+            machine, ["sh", "-c", launch], keep=True, as_="kernel"
+        ).close()
+        listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
+        self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)
+
     def _sh(self, machine: str, script: str, timeout: float = 300) -> None:
         out = bytearray()
         command = self._client.inside.exec(
@@ -176,6 +183,8 @@ class VirtaxMachines:
             for event in command:
                 if isinstance(event, (virtax.Output, virtax.Errors)):
                     out += event.bytes
+                elif isinstance(event, virtax.Signalled):
+                    raise VmError(f"{script[:40]!r} was killed by {event.signal}")
                 elif isinstance(event, virtax.Exited) and event.code:
                     raise VmError(out.decode()[-500:].strip() or f"exit {event.code}")
 

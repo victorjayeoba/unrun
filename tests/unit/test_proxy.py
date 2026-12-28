@@ -1,9 +1,12 @@
 import base64
+import shutil
 import time
 
 import zmq
 from helpers import connect_client, reply_for, run, start
 from jupyter_client.session import Session
+
+from unrun import proxy as proxy_module
 
 SLEEP = "import time; time.sleep(300)"
 
@@ -291,3 +294,88 @@ def test_two_clients_share_the_kernel(client, proxy):
     other = connect_client(proxy.listen, key="k")
     assert run(other, "a") == "1"
     other.stop_channels()
+
+
+def test_unrun_right_after_a_cell_takes_back_that_cell(client, fake):
+    run(client, "a = 1")
+    fake.capture_delay = 1.0
+    run(client, "a = 2")
+    cell = start(client, SLEEP)
+    undo = start(client, "%unrun")
+    assert reply_for(client, cell)["ename"] == "Rewound"
+    assert outputs(client, undo)[1]["content"]["text"] == "back to before cell 3\n"
+
+
+def test_a_kernel_that_died_between_cells_loses_none_of_them(client, proxy, fake):
+    run(client, "a = 1")
+    run(client, "a = 2")
+    fake.kill_kernel()
+    proxy.dead_after = 1.0
+    for _ in range(2):
+        assert reply_for(client, start(client, "a = 3"))["ename"] == "KernelDied"
+    assert run(client, "%unrun") == "back to before cell 3"
+
+
+def test_a_kernel_long_dead_is_still_noticed(client, proxy, fake):
+    run(client, "a = 1")
+    fake.kill_kernel()
+    proxy.dead_after = 0.003
+    time.sleep(6)
+    assert reply_for(client, start(client, "a = 2"), 10)["ename"] == "KernelDied"
+
+
+def test_output_that_is_not_utf_8_is_passed_on(client):
+    run(client, "print('caf\\udce9.csv')")
+    assert run(client, "1 + 1") == "2"
+
+
+def test_a_full_disk_does_not_stop_the_kernel(client, tmp_path):
+    shutil.rmtree(tmp_path)
+    run(client, "a = 1")
+    assert run(client, "%tree") == "main: start, cell 1"
+
+
+def test_a_request_without_code_is_the_kernels_to_refuse(client, monkeypatch):
+    monkeypatch.setattr(proxy_module, "LAST_WORD", 0.5)
+    client.shell_channel.send(client.session.msg("execute_request", {}))
+    assert run(client, "1 + 1") == "2"
+
+
+def test_a_lost_idle_message_does_not_hold_up_later_cells(client, monkeypatch):
+    monkeypatch.setattr(proxy_module, "LAST_WORD", 0.5)
+    quiet = "get_ipython().kernel._publish_status_and_flush = lambda *args: None"
+    assert reply_for(client, start(client, quiet))["status"] == "ok"
+    assert reply_for(client, start(client, "a = 1"), 10)["status"] == "ok"
+
+
+def test_a_client_can_come_back_under_its_old_name(client, proxy):
+    session = Session(key=b"k")
+    with zmq.Context() as context:
+        pages = [context.socket(zmq.DEALER) for _ in range(2)]
+        for shell in pages:
+            shell.linger = 0
+            shell.identity = b"the same page"
+            shell.connect(proxy.listen["shell"])
+            session.send(shell, "kernel_info_request")
+            assert shell.poll(5000), "no answer"
+            shell.recv_multipart()
+        context.destroy()
+
+
+def test_an_undo_that_takes_too_long_is_given_up(client, fake, monkeypatch):
+    monkeypatch.setattr(proxy_module, "START_LIMIT", 0.5)
+    run(client, "a = 1")
+    fake.start_delay = 2.0
+    assert "took longer than" in run(client, "%unrun")
+    assert run(client, "a") == "1"
+    eventually(lambda: "remove" in fake.names())
+    assert ("remove", "m1") not in fake.calls
+
+
+def test_a_point_that_could_not_be_stored_is_removed(client, fake):
+    eventually(lambda: "settled" in fake.names())
+    fake.fail_next.add("settle")
+    run(client, "a = 1")
+    eventually(lambda: "remove_point" in fake.names())
+    settled = [args[0] for name, *args in fake.calls if name == "settle"]
+    assert ("remove_point", settled[1]) in fake.calls

@@ -1,7 +1,10 @@
 import json
+import logging
 from dataclasses import asdict, dataclass
 from itertools import groupby
 from pathlib import Path
+
+log = logging.getLogger("unrun")
 
 CELL_POINTS_KEPT = 20
 
@@ -104,8 +107,11 @@ class Tree:
         }
         # Written aside first, so a crash halfway cannot lose the whole tree.
         new = self._path.with_suffix(".new")
-        new.write_text(json.dumps(saved))
-        new.replace(self._path)
+        try:
+            new.write_text(json.dumps(saved))
+            new.replace(self._path)
+        except OSError as error:
+            log.warning("could not save the points: %s", error)
 
 
 def _thin(points: list[Point], now: float) -> list[Point]:

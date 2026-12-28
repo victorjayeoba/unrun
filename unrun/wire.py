@@ -20,7 +20,9 @@ class Msg:
 
 def parse(frames: list[bytes]) -> Msg:
     at = frames.index(DELIM)
-    parts = [json.loads(frame) for frame in frames[at + 2 : at + 6]]
+    # Output need not be UTF-8: a kernel can print any file name.
+    texts = [frame.decode("utf-8", "replace") for frame in frames[at + 2 : at + 6]]
+    parts = [json.loads(text) for text in texts]
     return Msg(frames[:at], *parts, frames[at + 6 :])
 
 

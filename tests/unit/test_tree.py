@@ -134,3 +134,9 @@ def test_survives_reload(tmp_path):
     assert again.points("main") == tree.points("main")
     assert again.branches() == {"main": "m1", "try": "m2"}
     assert ids(again.points("try")) == ["p1"]
+
+
+def test_a_tree_that_cannot_be_saved_still_works(tmp_path):
+    tree = Tree(tmp_path / "missing" / "t.json")
+    add_cells(tree, 2)
+    assert ids(tree.points("main")) == ["p0", "p1"]

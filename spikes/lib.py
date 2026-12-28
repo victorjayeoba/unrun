@@ -72,6 +72,12 @@ def launch_kernel(machine):
         "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
     )
     client.inside.exec(machine, ["sh", "-c", script], keep=True, as_="kernel").close()
+    # A client that connects before the kernel listens takes it for dead.
+    sh(
+        machine,
+        "until bash -c '</dev/tcp/127.0.0.1/5002' 2>/dev/null; do sleep 0.05; done",
+        60,
+    )
 
 
 def interrupt(machine):

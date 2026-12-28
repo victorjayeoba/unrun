@@ -15,6 +15,7 @@ class FakeMachines:
     def __init__(self, folder):
         self.calls = []
         self.capture_delay = 0.0
+        self.settle_delay = 0.0
         self.fail_next = set()
         self._folder = folder
         self._kernels = {}
@@ -46,6 +47,8 @@ class FakeMachines:
 
     def settle(self, point):
         self._called("settle", point)
+        time.sleep(self.settle_delay)
+        self.calls.append(("settled", point))
 
     def start_from(self, point, name):
         self._called("start_from", point, name)

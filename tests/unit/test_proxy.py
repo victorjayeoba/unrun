@@ -101,12 +101,36 @@ def test_unrun_goes_back_before_the_last_cell(client, fake, tree):
     assert run(client, "'a' in globals()") == "False"
 
 
-def test_unrun_removes_what_it_left_behind(client, fake, proxy):
+def test_unrun_moves_to_the_new_machine_and_removes_the_old(client, fake, tree):
     run(client, "a = 1")
     run(client, "%unrun")
     eventually(lambda: "remove_point" in fake.names())
-    assert ("remove", "m1") in fake.calls
-    assert fake.names().index("remove") > fake.names().index("connect", 2)
+    old, new = [args[0] for name, *args in fake.calls if name == "connect"]
+    assert tree.branches() == {"main": new}
+    assert [args for name, *args in fake.calls if name == "remove"] == [[old]]
+
+
+def test_undo_waits_until_its_point_is_stored(client, fake, tree):
+    fake.settle_delay = 1.0
+    run(client, "a = 1")
+    run(client, "a = 2")
+    target = tree.before_cell("main", 2).id
+    assert run(client, "%unrun") == "back to before cell 2"
+    steps = [call[:2] for call in fake.calls]
+    assert steps.index(("settled", target)) < steps.index(("start_from", target))
+
+
+def test_the_old_machine_stays_until_its_points_are_stored(client, fake, tree):
+    run(client, "a = 1")
+    eventually(lambda: fake.names().count("settled") == 2)
+    fake.settle_delay = 3.0
+    run(client, "a = 2")
+    eventually(lambda: fake.names().count("settle") == 3)
+    last = tree.points("main")[-1].id
+    assert run(client, "%unrun") == "back to before cell 2"
+    assert ("settled", last) not in fake.calls
+    eventually(lambda: "remove" in fake.names())
+    assert fake.calls.index(("settled", last)) < fake.calls.index(("remove", "m1"))
 
 
 def test_unrun_to_a_cell_number(client, tree):
@@ -133,7 +157,7 @@ def test_a_refused_command_is_an_error_like_any_other(client):
     assert reply_for(client, after)["status"] == "aborted"
 
 
-def test_unrun_takes_back_a_running_cell(client, tree):
+def test_unrun_takes_back_a_running_cell(client, fake, tree):
     run(client, "a = 1")
     running = start(client, SLEEP)
     time.sleep(0.5)
@@ -141,7 +165,9 @@ def test_unrun_takes_back_a_running_cell(client, tree):
     assert reply_for(client, running)["ename"] == "Rewound"
     assert reply_for(client, undo)["status"] == "ok"
     assert run(client, "1 + 1") == "2"
-    assert [p.cell for p in tree.points("main")][:2] == [0, 1]
+    run(client, "%tree")
+    # The start, cell 1, and the cell after the undo, which a fresh kernel counts as 1.
+    assert [p.cell for p in tree.points("main")] == [0, 1, 1]
 
 
 def test_unrun_waits_its_turn_behind_other_cells(client):
@@ -160,6 +186,9 @@ def test_a_failed_undo_leaves_the_kernel_as_it_was(client, fake):
         fake.fail_next.add(step)
         assert f"{step} failed" in run(client, "%unrun")
         assert run(client, "a") == "1"
+    eventually(lambda: "remove" in fake.names())
+    first, never_used = [args[0] for name, *args in fake.calls if name == "connect"]
+    assert [args for name, *args in fake.calls if name == "remove"] == [[never_used]]
 
 
 def test_a_failed_capture_warns_and_does_not_block(client, fake):
@@ -228,14 +257,13 @@ def test_binary_output_passes_through(client):
     assert image == bytes(range(256)) * 64
 
 
-def test_thousands_of_messages_all_arrive(client):
-    cell = start(
-        client,
-        "import sys\n"
-        "for n in range(5000): sys.stdout.write(f'{n}\\n'); sys.stdout.flush()",
-    )
-    text = "".join(m["content"].get("text", "") for m in outputs(client, cell, 30))
-    assert text.split() == [str(n) for n in range(5000)]
+def test_thousands_of_messages_reach_a_slow_client(client):
+    cell = start(client, "for n in range(8000): display(n)")
+    assert reply_for(client, cell)["status"] == "ok"
+    time.sleep(1)
+    shown = [m for m in outputs(client, cell) if m["msg_type"] == "display_data"]
+    numbers = [int(m["content"]["data"]["text/plain"]) for m in shown]
+    assert numbers == list(range(8000))
 
 
 def test_unsigned_messages_are_dropped(client, proxy, fake):

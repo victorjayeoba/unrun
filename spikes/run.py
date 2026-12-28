@@ -442,7 +442,22 @@ threading.Thread(target=stamp, daemon=True).start()
     return rows
 
 
-SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8)}
+def s9():
+    """Whether every point makes the next read of data that did not change slow."""
+    machine, kernel = kernel_machine("s9", 3 * GIB)
+    run(kernel, HOLD.format(size=2 * GIB))
+
+    def reads():
+        return [timed(run, kernel, "int(a.sum())")[1] for _ in range(3)]
+
+    rows = [{"points": 0, "read_2gib_ms": reads()}]
+    for n in range(1, 5):
+        capture(machine, f"s9-{n}", 300)
+        rows.append({"points": n, "read_2gib_ms": reads()})
+    return rows
+
+
+SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9)}
 
 
 def main():

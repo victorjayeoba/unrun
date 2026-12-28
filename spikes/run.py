@@ -359,16 +359,13 @@ def s8():
     run(
         kernel,
         """
-import threading, time
+import json, threading, time
 stamps = []
 def stamp():
     while True:
         stamps.append(time.time())
         time.sleep(0.001)
 threading.Thread(target=stamp, daemon=True).start()
-def jump(after=0):
-    gaps = [(b - a, a) for a, b in zip(stamps, stamps[1:]) if a >= after]
-    return max(gaps)
 """,
     )
 
@@ -403,13 +400,13 @@ def jump(after=0):
             ]
             before = now
         fork = start_from(point, "s8-look")
-        frozen = float(run(attach(fork), f"jump({start + offset - 1})[1]"))
-        pause = float(
-            run(
-                kernel,
-                f"[b - a for a, b in zip(stamps, stamps[1:]) if a == {frozen!r}][0]",
-            )
-        )
+        since = start + offset - 1
+        ask = f"print(json.dumps([s for s in stamps if {since} < s < {since} + 10]))"
+        theirs = set(json.loads(run(attach(fork), ask)))
+        ours = json.loads(run(kernel, ask))
+        # The last stamp both have is the last one before the snapshot.
+        last = max(n for n, stamp in enumerate(ours) if stamp in theirs)
+        frozen, pause = ours[last], ours[last + 1] - ours[last]
         rows.append(
             {
                 "new_gib": gib,

@@ -1,0 +1,363 @@
+"""What virtax points can do for a live Python kernel. Usage: run.py [s1 s3 ...]"""
+
+import json
+import statistics
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import virtax
+import zmq
+from lib import (
+    attach,
+    available_mib,
+    boot,
+    capture,
+    client,
+    interrupt,
+    launch_kernel,
+    pool_used_mib,
+    ready,
+    remove,
+    run,
+    sh,
+    start_from,
+    vmm_pss_mib,
+)
+
+RESULTS = Path("results/spikes")
+GIB = virtax.GiB
+HOLD = (
+    "import numpy as np; "
+    "a = np.random.default_rng(0).integers(0, 255, size={size}, dtype=np.uint8); a.nbytes"
+)
+
+
+def kernel_machine(name, memory):
+    machine = boot(name, memory)
+    launch_kernel(machine)
+    return machine, attach(machine)
+
+
+def timed(call, *args):
+    start = time.perf_counter()
+    result = call(*args)
+    return result, round((time.perf_counter() - start) * 1000, 1)
+
+
+class Heartbeat:
+    """Pings the kernel's heartbeat from the host, so a pause the guest cannot see shows."""
+
+    def __init__(self, kernel):
+        self.trips = []
+        self.stopped = threading.Event()
+        self.socket = zmq.Context.instance().socket(zmq.REQ)
+        self.socket.connect(f"tcp://127.0.0.1:{kernel.hb_port}")
+        self.thread = threading.Thread(target=self.beat)
+
+    def beat(self):
+        while not self.stopped.is_set():
+            _, ms = timed(lambda: (self.socket.send(b"p"), self.socket.recv()))
+            self.trips.append(ms)
+            time.sleep(0.001)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stopped.set()
+        self.thread.join()
+        self.socket.close()
+
+    def summary(self):
+        return {"median_ms": statistics.median(self.trips), "max_ms": max(self.trips)}
+
+
+def s1():
+    """How long a capture holds the kernel still, by how much memory it has."""
+    machine, kernel = kernel_machine("s1", 6 * GIB)
+    rows = []
+    for gib in (1, 2, 4):
+        run(kernel, HOLD.format(size=gib * GIB))
+        with Heartbeat(kernel) as quiet:
+            time.sleep(3)
+        with Heartbeat(kernel) as during:
+            time.sleep(0.5)
+            point, asked_ms = timed(client.machine.capture, machine)
+            _, ready_ms = timed(ready, point, 300)
+        with Heartbeat(kernel) as second:
+            again, again_ms = timed(capture, machine, "s1-again")
+        rows.append(
+            {
+                "holding_gib": gib,
+                "quiet": quiet.summary(),
+                "first_capture": during.summary(),
+                "capture_call_ms": asked_ms,
+                "ready_ms": ready_ms,
+                "second_capture": second.summary(),
+                "second_ready_ms": again_ms,
+            }
+        )
+        client.point.remove(point)
+        client.point.remove(again)
+    remove(machine)
+    return rows
+
+
+def s2():
+    """What five machines from one 2 GiB point cost the host in memory."""
+    machine, kernel = kernel_machine("s2", 3 * GIB)
+    run(kernel, HOLD.format(size=2 * GIB))
+    point = capture(machine, "s2", 300)
+    rows = [{"forks": 0, "available_mib": available_mib(), "pss_mib": vmm_pss_mib()}]
+    forks = []
+    for n in range(1, 6):
+        fork, start_ms = timed(start_from, point, f"s2-{n}")
+        kernel, attach_ms = timed(attach, fork)
+        _, read_ms = timed(run, kernel, "int(a.sum())")
+        forks.append(fork)
+        rows.append(
+            {
+                "forks": n,
+                "start_ms": start_ms,
+                "attach_ms": attach_ms,
+                "read_2gib_ms": read_ms,
+                "available_mib": available_mib(),
+                "pss_mib": vmm_pss_mib(),
+            }
+        )
+    for each in [machine, *forks]:
+        remove(each)
+    client.point.remove(point)
+    return rows
+
+
+def s3():
+    """Whether a restored kernel answers on every channel, and how long undo takes."""
+    machine, kernel = kernel_machine("s3", 1 * GIB)
+    run(kernel, "x = 41; gen = (i for i in range(10)); next(gen)")
+    point = capture(machine, "s3")
+    run(kernel, "x = 0; next(gen); next(gen)")
+    start = time.perf_counter()
+    fork, start_ms = timed(start_from, point, "s3-undone")
+    restored, attach_ms = timed(attach, fork)
+    value = run(restored, "x + 1")
+    undo_ms = round((time.perf_counter() - start) * 1000, 1)
+    request = restored.session.msg("kernel_info_request")
+    restored.control_channel.send(request)
+    control = restored.control_channel.get_msg(timeout=10)
+    with Heartbeat(restored) as beat:
+        time.sleep(1)
+    result = {
+        "x_plus_1": value,
+        "next_gen": run(restored, "next(gen)"),
+        "control": control["msg_type"],
+        "heartbeat": beat.summary(),
+        "start_ms": start_ms,
+        "attach_ms": attach_ms,
+        "undo_ms": undo_ms,
+        "old_machine_still": run(kernel, "x"),
+    }
+    remove(machine)
+    remove(fork)
+    client.point.remove(point)
+    return result
+
+
+def s4():
+    """When the snapshot is really taken: what the next cell may start after."""
+
+    def on_return(machine):
+        return client.machine.capture(machine)
+
+    def on_event(machine):
+        after = client.cluster.events(machine=machine.id)
+        with after:
+            point = client.machine.capture(machine)
+            for event in after:
+                if isinstance(event, virtax.PointCaptured) and event.point == point.id:
+                    return point
+
+    def on_ready(machine):
+        return ready(client.machine.capture(machine))
+
+    machine, kernel = kernel_machine("s4", 1 * GIB)
+    result = {}
+    for wait in (on_return, on_event, on_ready):
+        waits, leaked = [], 0
+        for n in range(5):
+            run(kernel, "x = 'before'")
+            point, ms = timed(wait, machine)
+            run(kernel, "x = 'after'")
+            waits.append(ms)
+            fork = start_from(ready(point), "s4-look")
+            leaked += run(attach(fork), "x") != "'before'"
+            remove(fork)
+            client.point.remove(point)
+        result[wait.__name__] = {"waited_ms": waits, "leaked_of_5": leaked}
+    remove(machine)
+    return result
+
+
+def s5():
+    """Points every 10 s while a cell rewrites 100 MB a second."""
+    machine, kernel = kernel_machine("s5", 2 * GIB)
+    run(
+        kernel,
+        """
+import threading, time, numpy as np
+a = np.zeros(1000 * 1024 * 1024, dtype=np.uint8)
+chunks = 0
+def rewrite():
+    global chunks
+    size = 10 * 1024 * 1024
+    due = time.monotonic()
+    while True:
+        at = chunks % 100 * size
+        a[at:at + size] = chunks % 251
+        chunks += 1
+        due += 0.1
+        time.sleep(max(0, due - time.monotonic()))
+threading.Thread(target=rewrite, daemon=True).start()
+""",
+    )
+
+    def rate(seconds):
+        before = int(run(kernel, "chunks"))
+        time.sleep(seconds)
+        return round((int(run(kernel, "chunks")) - before) / seconds * 10, 1)
+
+    quiet = rate(20)
+    pool_before = pool_used_mib()
+    first = int(run(kernel, "chunks"))
+    start = time.monotonic()
+    points, waits = [], []
+    for n in range(12):
+        point, ms = timed(capture, machine, f"s5-{n}", 120)
+        points.append(point)
+        waits.append(ms)
+        time.sleep(max(0, start + (n + 1) * 10 - time.monotonic()))
+    took = time.monotonic() - start
+    loaded = round((int(run(kernel, "chunks")) - first) / took * 10, 1)
+    result = {
+        "mb_per_s_quiet": quiet,
+        "mb_per_s_with_points": loaded,
+        "ready_ms": waits,
+        "pool_grew_mib": pool_used_mib() - pool_before,
+    }
+    remove(machine)
+    for point in points:
+        client.point.remove(point)
+    return result
+
+
+def s6():
+    """A snapshot from the middle of a running cell, restored and interrupted."""
+    machine, kernel = kernel_machine("s6", 1 * GIB)
+    kernel.execute(
+        """
+import time
+i, history = 0, []
+while True:
+    i += 1
+    history.append(i)
+    if i % 50 == 0:
+        open('/tmp/i', 'w').write(str(i))
+    time.sleep(0.005)
+"""
+    )
+    time.sleep(3)
+    before = int(sh(machine, "cat /tmp/i"))
+    point = capture(machine, "s6")
+    after = int(sh(machine, "cat /tmp/i"))
+    time.sleep(3)
+    fork = start_from(point, "s6-rewound")
+    first = int(sh(fork, "cat /tmp/i"))
+    time.sleep(1)
+    second = int(sh(fork, "cat /tmp/i"))
+    start = time.perf_counter()
+    interrupt(fork)
+    restored = attach(fork)
+    result = {
+        "counter_around_capture": [before, after],
+        "counter_in_fork": [first, second],
+        "still_running_in_fork": second > first,
+        "i_after_interrupt": int(run(restored, "i")),
+        "history_intact": run(restored, "history == list(range(1, len(history) + 1))"),
+        "interrupt_to_answer_ms": round((time.perf_counter() - start) * 1000, 1),
+    }
+    remove(machine)
+    remove(fork)
+    client.point.remove(point)
+    return result
+
+
+def s7():
+    """How many points a kernel can have: all kept, last 20 kept, and undo after undo."""
+
+    def until_it_fails(step, times):
+        took = []
+        for n in range(times):
+            try:
+                took.append(timed(step, n)[1])
+            except Exception as error:
+                return {"done": n, "error": str(error)[:400], "step_ms": took[-5:]}
+        return {"done": times, "first_ms": took[:5], "last_ms": took[-5:]}
+
+    result = {}
+    for keep in (None, 20):
+        machine, kernel = kernel_machine(f"s7-{keep}", 1 * GIB)
+        points = []
+
+        def step(n):
+            run(kernel, f"x = {n}")
+            points.append(capture(machine, f"s7-{n}", 30))
+            if keep and len(points) > keep:
+                client.point.remove(points.pop(0))
+
+        result["keep_all" if keep is None else "keep_20"] = until_it_fails(step, 100)
+        if points:
+            fork = start_from(points[0], "s7-oldest")
+            result[f"oldest_of_{len(points)}_holds"] = run(attach(fork), "x")
+            remove(fork)
+        remove(machine)
+        for point in points:
+            client.point.remove(point)
+
+    current, _ = kernel_machine("s7-chain", 1 * GIB)
+    chain = [current]
+
+    def undo(n):
+        point = capture(chain[-1], f"s7-chain-{n}", 30)
+        chain.append(start_from(point, f"s7-chain-{n}"))
+        remove(chain[-2])
+        client.point.remove(point)
+
+    result["undo_after_undo"] = until_it_fails(undo, 80)
+    remove(chain[-1])
+    return result
+
+
+SPIKES = {f.__name__: f for f in (s3, s4, s1, s6, s5, s2, s7)}
+
+
+def main():
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    failed = False
+    for name in sys.argv[1:] or SPIKES:
+        spike = SPIKES[name]
+        print(f"\n== {name}: {spike.__doc__}", flush=True)
+        try:
+            result = {"ok": True, "result": spike()}
+        except Exception:
+            failed = True
+            result = {"ok": False, "error": traceback.format_exc()}
+        (RESULTS / f"{name}.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2).replace("\\n", "\n"), flush=True)
+    sys.exit(failed)
+
+
+main()

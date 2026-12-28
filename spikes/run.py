@@ -116,19 +116,27 @@ def s2():
     machine, kernel = kernel_machine("s2", 3 * GIB)
     run(kernel, HOLD.format(size=2 * GIB))
     point = capture(machine, "s2", 300)
-    rows = [{"forks": 0, "available_mib": available_mib(), "pss_mib": vmm_pss_mib()}]
+    reads = [timed(run, kernel, "int(a.sum())")[1] for _ in range(2)]
+    rows = [
+        {
+            "forks": 0,
+            "read_2gib_ms": reads,
+            "available_mib": available_mib(),
+            "pss_mib": vmm_pss_mib(),
+        }
+    ]
     forks = []
     for n in range(1, 6):
         fork, start_ms = timed(start_from, point, f"s2-{n}")
         kernel, attach_ms = timed(attach, fork)
-        _, read_ms = timed(run, kernel, "int(a.sum())")
+        reads = [timed(run, kernel, "int(a.sum())")[1] for _ in range(2)]
         forks.append(fork)
         rows.append(
             {
                 "forks": n,
                 "start_ms": start_ms,
                 "attach_ms": attach_ms,
-                "read_2gib_ms": read_ms,
+                "read_2gib_ms": reads,
                 "available_mib": available_mib(),
                 "pss_mib": vmm_pss_mib(),
             }

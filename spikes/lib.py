@@ -54,7 +54,8 @@ def boot(name, memory):
             name=name,
             cpus=2,
             memory=memory,
-            command=["sleep", "infinity"],
+            command=["sleep"],
+            args=["infinity"],
             devices=nets(),
             wait=True,
         )

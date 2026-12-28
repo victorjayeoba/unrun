@@ -295,53 +295,58 @@ while True:
     return result
 
 
-def s7():
-    """How many points a kernel can have: all kept, last 20 kept, and undo after undo."""
+def until_it_fails(step, times):
+    took = []
+    for n in range(times):
+        try:
+            took.append(timed(step, n)[1])
+        except Exception as error:
+            return {"done": n, "error": str(error)[:400], "step_ms": took[-5:]}
+    return {"done": times, "first_ms": took[:5], "last_ms": took[-5:]}
 
-    def until_it_fails(step, times):
-        took = []
-        for n in range(times):
-            try:
-                took.append(timed(step, n)[1])
-            except Exception as error:
-                return {"done": n, "error": str(error)[:400], "step_ms": took[-5:]}
-        return {"done": times, "first_ms": took[:5], "last_ms": took[-5:]}
 
-    result = {}
-    for keep in (None, 20):
-        machine, kernel = kernel_machine(f"s7-{keep}", 1 * GIB)
-        points = []
+def capture_after_each_cell(keep):
+    machine, kernel = kernel_machine("s7", 1 * GIB)
+    points = []
 
-        def step(n):
-            run(kernel, f"x = {n}")
-            points.append(capture(machine, f"s7-{n}", 30))
-            if keep and len(points) > keep:
-                client.point.remove(points.pop(0))
+    def step(n):
+        run(kernel, f"x = {n}")
+        points.append(capture(machine, f"s7-{n}", 30))
+        if len(points) > keep:
+            client.point.remove(points.pop(0))
 
-        result["keep_all" if keep is None else "keep_20"] = until_it_fails(step, 100)
-        if points:
-            fork = start_from(points[0], "s7-oldest")
-            result[f"oldest_of_{len(points)}_holds"] = run(attach(fork), "x")
-            remove(fork)
-        remove(machine)
-        for point in points:
-            client.point.remove(point)
-
-    current, _ = kernel_machine("s7-chain", 1 * GIB)
-    chain = [current]
-
-    def undo(n):
-        point = capture(chain[-1], f"s7-chain-{n}", 30)
-        chain.append(start_from(point, f"s7-chain-{n}"))
-        remove(chain[-2])
-        client.point.remove(point)
-
-    result["undo_after_undo"] = until_it_fails(undo, 80)
-    remove(chain[-1])
+    result = until_it_fails(step, 100)
+    result["points_kept"] = len(points)
+    fork = start_from(points[0], "s7-oldest")
+    result["oldest_holds"] = run(attach(fork), "x")
     return result
 
 
-SPIKES = {f.__name__: f for f in (s3, s4, s1, s6, s5, s2, s7)}
+def s7a():
+    """How many points one kernel can have when every one is kept."""
+    return capture_after_each_cell(keep=100)
+
+
+def s7b():
+    """The same when only the last 20 are kept."""
+    return capture_after_each_cell(keep=20)
+
+
+def s7c():
+    """Undo after undo: each machine starts from a point of the one before."""
+    machine, _ = kernel_machine("s7c", 1 * GIB)
+    chain = [machine]
+
+    def undo(n):
+        point = capture(chain[-1], f"s7c-{n}", 30)
+        chain.append(start_from(point, f"s7c-{n}"))
+        remove(chain[-2])
+        client.point.remove(point)
+
+    return until_it_fails(undo, 80)
+
+
+SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5, s6, s7a, s7b, s7c)}
 
 
 def main():

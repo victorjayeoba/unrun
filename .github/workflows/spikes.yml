@@ -3,17 +3,22 @@ name: spikes
 on:
   workflow_dispatch:
     inputs:
-      only:
-        description: Spikes to run, such as "s1 s3". Empty runs all.
-        default: ""
+      spikes:
+        description: Spikes to run, each on a runner of its own
+        default: '["s1", "s2", "s3", "s4", "s5", "s6", "s7a", "s7b", "s7c"]'
 
 permissions:
   contents: read
 
 jobs:
   spikes:
+    name: ${{ matrix.spike }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        spike: ${{ fromJSON(inputs.spikes) }}
     steps:
       - uses: actions/checkout@v4
       - name: Host
@@ -32,13 +37,11 @@ jobs:
           vx node list
           vx cluster pool
       - name: Run
-        env:
-          ONLY: ${{ inputs.only }}
         run: |
           source .virtax/env
           python3 -m venv .venv
           .venv/bin/pip install -q -r requirements-spikes.txt
-          .venv/bin/python spikes/run.py $ONLY
+          .venv/bin/python spikes/run.py ${{ matrix.spike }}
       - name: What virtax logged
         if: failure()
         run: |
@@ -49,6 +52,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-results
+          name: ${{ matrix.spike }}
           path: results/spikes
           if-no-files-found: ignore

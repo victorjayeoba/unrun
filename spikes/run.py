@@ -1,6 +1,6 @@
 """What virtax points can do for a live Python kernel. Usage: run.py [s1 s3 ...]"""
 
-import faulthandler
+import os
 import json
 import statistics
 import sys
@@ -350,11 +350,80 @@ def s7c():
     return until_it_fails(undo, 80)
 
 
-SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5, s6, s7a, s7b, s7c)}
+def s8():
+    """The instant a snapshot is really taken, and what in the API shows it."""
+    machine, kernel = kernel_machine("s8", 3 * GIB)
+    run(
+        kernel,
+        """
+import threading, time
+stamps = []
+def stamp():
+    while True:
+        stamps.append(time.time())
+        time.sleep(0.001)
+threading.Thread(target=stamp, daemon=True).start()
+def jump(after=0):
+    gaps = [(b - a, a) for a, b in zip(stamps, stamps[1:]) if a >= after]
+    return max(gaps)
+""",
+    )
+
+    def fields(name, seen):
+        return {
+            f"{name}.{f}": repr(getattr(seen, f)) for f in seen.__dataclass_fields__
+        }
+
+    def everything(point):
+        seen = fields("point", client.point.get(point))
+        seen |= fields("machine", client.machine.get(machine))
+        for disk in client.disk.list():
+            seen |= fields(disk.id, disk)
+        return seen | {"pool.used": repr(pool_used_mib())}
+
+    rows = []
+    for gib in (0, 1, 2):
+        run(kernel, HOLD.format(size=gib * GIB))
+        asked = time.time()
+        clock = float(run(kernel, "time.time()"))
+        offset = clock - (asked + time.time()) / 2
+        start = time.time()
+        point = client.machine.capture(machine)
+        changes, before = [], everything(point)
+        while "point.ready" not in dict(changes):
+            now = everything(point)
+            at = round((time.time() - start) * 1000, 1)
+            changes += [
+                (name, at)
+                for name in now
+                if now[name] != before.get(name) and name not in dict(changes)
+            ]
+            before = now
+        fork = start_from(point, "s8-look")
+        frozen = float(run(attach(fork), f"jump({start + offset - 1})[1]"))
+        pause = float(
+            run(
+                kernel,
+                f"[b - a for a, b in zip(stamps, stamps[1:]) if a == {frozen!r}][0]",
+            )
+        )
+        rows.append(
+            {
+                "new_gib": gib,
+                "frozen_after_ms": round((frozen - offset - start) * 1000, 1),
+                "paused_ms": round(pause * 1000, 1),
+                "changes_after_ms": dict(changes),
+            }
+        )
+        remove(fork)
+        client.point.remove(point)
+    return rows
+
+
+SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5, s6, s7a, s7b, s7c, s8)}
 
 
 def main():
-    faulthandler.dump_traceback_later(30, repeat=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
     failed = False
     for name in sys.argv[1:] or SPIKES:
@@ -367,7 +436,9 @@ def main():
             result = {"ok": False, "error": traceback.format_exc()}
         (RESULTS / f"{name}.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2).replace("\\n", "\n"), flush=True)
-    sys.exit(failed)
+    sys.stdout.flush()
+    # The tunnels' threads may still print, which makes a normal exit crash.
+    os._exit(failed)
 
 
 main()

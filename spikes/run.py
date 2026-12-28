@@ -196,12 +196,17 @@ def s4():
     def on_ready(machine):
         return ready(client.machine.capture(machine))
 
-    machine, kernel = kernel_machine("s4", 1 * GIB)
+    def on_disk(machine):
+        point = client.machine.capture(machine)
+        client.disk.ready(point.disks[0].disk)
+        return point
+
+    machine, kernel = kernel_machine("s4", 2 * GIB)
     result = {}
-    for wait in (on_return, on_event, on_ready):
+    for wait, times in ((on_return, 5), (on_event, 5), (on_ready, 5), (on_disk, 20)):
         waits, leaked = [], 0
-        for n in range(5):
-            run(kernel, "x = 'before'")
+        for n in range(times):
+            run(kernel, "pad = b'1' * 2**28; x = 'before'")
             point, ms = timed(wait, machine)
             run(kernel, "x = 'after'")
             waits.append(ms)
@@ -209,32 +214,31 @@ def s4():
             leaked += run(attach(fork), "x") != "'before'"
             remove(fork)
             client.point.remove(point)
-        result[wait.__name__] = {"waited_ms": waits, "leaked_of_5": leaked}
+        result[wait.__name__] = {"waited_ms": waits, "leaked": leaked}
     remove(machine)
     return result
 
 
-def s5():
-    """Points every 10 s, the last 6 kept, while a cell rewrites 100 MB a second."""
+def points_under_load(mib, every, times):
     machine, kernel = kernel_machine("s5", 2 * GIB)
     run(
         kernel,
         """
 import threading, time, numpy as np
-a = np.zeros(1000 * 1024 * 1024, dtype=np.uint8)
+a = np.zeros(MIB * 1024 * 1024, dtype=np.uint8)
 chunks = 0
 def rewrite():
     global chunks
     size = 10 * 1024 * 1024
     due = time.monotonic()
     while True:
-        at = chunks % 100 * size
+        at = chunks % (MIB // 10) * size
         a[at:at + size] = chunks % 251
         chunks += 1
         due += 0.1
         time.sleep(max(0, due - time.monotonic()))
 threading.Thread(target=rewrite, daemon=True).start()
-""",
+""".replace("MIB", str(mib)),
     )
 
     def rate(seconds):
@@ -246,7 +250,7 @@ threading.Thread(target=rewrite, daemon=True).start()
     first = int(run(kernel, "chunks"))
     start = time.monotonic()
     points, rows = [], []
-    for n in range(12):
+    for n in range(times):
         point, ms = timed(capture, machine, f"s5-{n}", 120)
         points.append(point)
         if len(points) > 6:
@@ -258,7 +262,7 @@ threading.Thread(target=rewrite, daemon=True).start()
         }
         print(row, flush=True)
         rows.append(row)
-        time.sleep(max(0, start + (n + 1) * 10 - time.monotonic()))
+        time.sleep(max(0, start + (n + 1) * every - time.monotonic()))
     took = time.monotonic() - start
     loaded = round((int(run(kernel, "chunks")) - first) / took * 10, 1)
     return {
@@ -267,6 +271,16 @@ threading.Thread(target=rewrite, daemon=True).start()
         "seconds": round(took),
         "after_each_point": rows,
     }
+
+
+def s5a():
+    """Points every 10 s, the last 6 kept, while a cell rewrites 1000 MiB at 100 MB/s."""
+    return points_under_load(mib=1000, every=10, times=12)
+
+
+def s5b():
+    """The same with 200 MiB every 3 s: whether what points cost levels off."""
+    return points_under_load(mib=200, every=3, times=30)
 
 
 def s6():
@@ -428,7 +442,7 @@ threading.Thread(target=stamp, daemon=True).start()
     return rows
 
 
-SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5, s6, s7a, s7b, s7c, s8)}
+SPIKES = {f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8)}
 
 
 def main():

@@ -485,3 +485,39 @@ def test_a_silent_request_does_not_swallow_the_warning(client, fake, tree):
     run(client, "a = 2")
     reply_for(client, client.execute("1", silent=True))
     assert "missed a point after cell 2" in run(client, "a = 3")
+
+
+@pytest.fixture
+def late_heartbeat(fake, monkeypatch):
+    """One that answers each ping after the next one was sent, as after a freeze."""
+    socket = zmq.Context.instance().socket(zmq.ROUTER)
+    port = socket.bind_to_random_port("tcp://127.0.0.1")
+    stop, connect = threading.Event(), fake.connect
+    monkeypatch.setattr(
+        fake,
+        "connect",
+        lambda machine: connect(machine) | {"hb": f"tcp://127.0.0.1:{port}"},
+    )
+
+    def answer():
+        late = []
+        while not stop.is_set():
+            if socket.poll(20):
+                late.append((time.monotonic() + 0.5, socket.recv_multipart()))
+            while late and late[0][0] < time.monotonic():
+                socket.send_multipart(late.pop(0)[1])
+        socket.close(0)
+
+    answering = threading.Thread(target=answer)
+    answering.start()
+    yield
+    stop.set()
+    answering.join()
+
+
+def test_an_answer_to_an_older_ping_is_a_sign_of_life(fake, tree, late_heartbeat):
+    proxy = Proxy(fake, tree, b"k", free_endpoints(), dead_after=1.0, kernel="k")
+    with running(proxy):
+        client = connect_client(proxy.listen, key="k")
+        assert run(client, "import time; time.sleep(2); 'alive'") == "'alive'"
+        client.stop_channels()

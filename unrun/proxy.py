@@ -6,7 +6,7 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 
 import zmq
@@ -991,7 +991,9 @@ class Proxy:
             pause = min(3, self.dead_after / 3)
             await heartbeat.send(b"ping")
             if await heartbeat.poll(pause * 1000):
-                await heartbeat.recv()
+                # An answer to an older ping is dropped then, and there may be no other.
+                with suppress(zmq.Again):
+                    await heartbeat.recv()
                 heard, died, self._died = time.monotonic(), None, False
                 await asyncio.sleep(pause)
             elif time.monotonic() - heard > self.dead_after:

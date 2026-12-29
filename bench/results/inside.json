@@ -1,32 +1,32 @@
 {
   "about": "What a point every 10 s costs a training loop, and going back into it.",
   "host": {
-    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
     "cpus": 4,
     "memory_gib": 15.6,
     "nested": true,
     "kernel": "7.0.0-1024-azure",
     "virtax": "0.1.26",
-    "commit": "93134630fe69910560ce7b13d5b409b676aaba2e",
-    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52526347394"
+    "commit": "c0545b64bd4ce106b97d8ea35cfcc784d5197c01",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52530055412"
   },
   "rows": {
     "steps/s without unrun": [
-      223.5143,
-      230.2286,
-      233.8857
+      219.5143,
+      228.3429,
+      227.7429
     ],
     "steps/s": [
-      201.7714,
-      212.0286,
-      209.5714
+      198.0571,
+      198.4286,
+      201.1143
     ],
     "%unrun into a cell that still runs": [
-      2.695,
-      1.0869,
-      1.7152,
-      2.701,
-      1.4791
+      4.5279,
+      1.4036,
+      2.2042,
+      1.4433,
+      2.9276
     ]
   }
 }

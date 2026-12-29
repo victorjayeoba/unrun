@@ -20,7 +20,7 @@ To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.p
 | How many points to keep? | 20 per branch, and all but the state of now go when points hold half of the memory | s7: 89 were held at once and the oldest still started. What ran out was room in the pool. s14: removing only the older ones frees nothing |
 | Are branches cheap? | Yes | s2: five more kernels on the same 2 GiB cost 255 MiB together |
 | Where does IPython keep its history? | In memory | s19: on the disk it cost about 155 MiB of the pool for every cell, and removing the points did not give that back |
-| Which version of virtax? | 0.1.26 | s16 and s21: no small cell waits for seconds any more, and reading and rewriting are faster. Making much new data is slower, and the README says so |
+| Which version of virtax? | 0.1.26 | s16 and s21: the stall of 1 to 4 s that every 30th small cell had is gone, and reading and rewriting are faster. Making much new data is slower, and the README says so |
 | What when the pool is full? | Take no snapshot, and say so | s16: virtax holds the machine still until there is room, and unrun took its kernel for dead |
 | How do we ask whether a kernel is there? | With IPython's tip of the day turned off | s22: each question drew one of the user's random numbers |
 | What becomes of a branch that is left? | Its last point stays, its machine goes | s13: coming back takes as long as waking a hibernated machine, and leaving is faster |
@@ -305,11 +305,13 @@ Files do what the history did, and there we cannot help it. Going back, changing
 
 The same shows in a notebook with unrun, in the `cells` benchmark. Without unrun, making the data took a median of 4.2 to 5.6 s on either version.
 
-| | 0.1.25, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526857297) | 0.1.26, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526863614) and [the README's](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) |
+| | 0.1.25, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526857297) | 0.1.26, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526863614), [one more](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) and [the README's](https://github.com/victorjayeoba/unrun/actions/runs/52530055412) |
 |---|---|---|
 | Making 500 MiB, median and worst | 6.1 and 7.7 s, 7.8 s | 10.2 to 16.0 s, 22.8 s |
-| Rewriting 500 MiB, median | 8.7 and 8.8 s | 6.9 to 8.4 s |
+| Rewriting 500 MiB, median | 8.7 and 8.8 s | 6.4 to 8.4 s |
 | A small cell, median and worst | 0.13 and 0.24 s, 3.6 s | 0.24 to 0.31 s, 0.7 s |
+
+Right after the cell that made the 500 MiB, one small cell in 24 took 2.3 s on 0.1.26. The others took at most 1.0 s.
 
 ## s22: random numbers
 

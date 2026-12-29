@@ -39,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.bench }}
-          path: bench/results
+          path: bench/results/${{ matrix.bench }}.json
 
   correct:
     name: correct-${{ matrix.tool }}
@@ -68,4 +68,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: correct-${{ matrix.tool }}
-          path: bench/results
+          path: bench/results/correct-${{ matrix.tool }}.json

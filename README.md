@@ -85,7 +85,7 @@ You have loaded the data and trained for a while, and there are two ways to go o
 | A cell that still runs | yes | yes |
 | A kernel that died | yes | yes |
 
-Every answer: unrun in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), Kishu in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52526347394).
+Every answer: unrun in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), Kishu in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52530055412).
 <!-- /comparison -->
 
 ## Measurements
@@ -93,29 +93,29 @@ Every answer: unrun in [this run](https://github.com/victorjayeoba/unrun/actions
 <!-- numbers -->
 | | Median | Worst | Times |
 | --- | --- | --- | --- |
-| A small cell, in the same machine without unrun | 0.01 s | 0.01 s | 30 |
-| A small cell | 0.28 s | 0.38 s | 30 |
-| A small cell behind one that made 500 MiB of data | 0.65 s | 0.72 s | 6 |
-| Rewriting 500 MiB, without unrun | 0.05 s | 0.05 s | 6 |
-| Rewriting 500 MiB | 7.91 s | 8.12 s | 6 |
-| Making 500 MiB of new data, without unrun | 5.32 s | 6.40 s | 4 |
-| Making 500 MiB of new data | 14.7 s | 21.6 s | 4 |
-| A training loop, without unrun | 230 steps/s | 224 steps/s | 3 |
-| A training loop | 210 steps/s | 202 steps/s | 3 |
-| `%unrun` | 0.51 s | 0.57 s | 10 |
-| `%unrun` with 1 GiB of data | 0.40 s | 0.45 s | 10 |
-| `%unrun` of a cell that still runs | 0.37 s | 0.38 s | 5 |
-| `%unrun 1s` into a cell that still runs | 1.72 s | 2.70 s | 5 |
-| `%branch` | 0.16 s | 0.17 s | 20 |
-| `%switch` | 0.33 s | 0.49 s | 20 |
-| The first cell after the machine slept, with 1 GiB of data | 0.78 s | 0.98 s | 4 |
-| Memory that sleep gave back | 1752 MiB | 1727 MiB | 4 |
-| Memory of 8 more kernels that read one array of 512 MiB | 326 MiB | 326 MiB | 1 |
-| Memory of 8 more kernels that read 512 MiB of Python objects | 4321 MiB | 4321 MiB | 1 |
+| A small cell, in the same machine without unrun | 0.004 s | 0.005 s | 30 |
+| A small cell | 0.24 s | 0.47 s | 30 |
+| A small cell behind one that made 500 MiB of data | 0.55 s | 2.32 s | 6 |
+| Rewriting 500 MiB, without unrun | 0.022 s | 0.024 s | 6 |
+| Rewriting 500 MiB | 6.37 s | 6.45 s | 6 |
+| Making 500 MiB of new data, without unrun | 4.47 s | 5.64 s | 4 |
+| Making 500 MiB of new data | 10.6 s | 19.0 s | 4 |
+| A training loop, without unrun | 228 steps/s | 220 steps/s | 3 |
+| A training loop | 198 steps/s | 198 steps/s | 3 |
+| `%unrun` | 0.42 s | 0.49 s | 10 |
+| `%unrun` with 1 GiB of data | 0.46 s | 0.48 s | 10 |
+| `%unrun` of a cell that still runs | 0.34 s | 0.37 s | 5 |
+| `%unrun 1s` into a cell that still runs | 2.20 s | 4.53 s | 5 |
+| `%branch` | 0.31 s | 0.68 s | 20 |
+| `%switch` | 0.54 s | 1.08 s | 20 |
+| The first cell after the machine slept, with 1 GiB of data | 0.87 s | 1.07 s | 4 |
+| Memory that sleep gave back | 1834 MiB | 1729 MiB | 4 |
+| Memory of 8 more kernels that read one array of 512 MiB | 351 MiB | 351 MiB | 1 |
+| Memory of 8 more kernels that read 512 MiB of Python objects | 4335 MiB | 4335 MiB | 1 |
 
-virtax 0.1.26 on one server with 4 CPUs and 16 GiB, which is itself inside a virtual machine: cells on [Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), inside on [INTEL(R) XEON(R) PLATINUM 8573C](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), undo on [AMD EPYC 7763 64-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), branch on [Intel(R) Xeon(R) 6975P-C](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), sleep on [AMD EPYC 9V74 80-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52526347394), forks on [AMD EPYC 9V74 80-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52526347394).
+virtax 0.1.26 on one server with 4 CPUs and 16 GiB, which is itself inside a virtual machine: cells on [AMD EPYC 9V74 80-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), inside on [AMD EPYC 7763 64-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), undo on [INTEL(R) XEON(R) PLATINUM 8573C](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), branch on [AMD EPYC 9V45 96-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), sleep on [INTEL(R) XEON(R) PLATINUM 8573C](https://github.com/victorjayeoba/unrun/actions/runs/52530055412), forks on [AMD EPYC 7763 64-Core Processor](https://github.com/victorjayeoba/unrun/actions/runs/52530055412).
 <!-- /numbers -->
 
-[bench/run.py](bench/run.py) measured these, [bench/results](bench/results) has every sample, and a test fails when this table says anything else. GitHub's servers are not alike, so compare rows only where the CPU is the same: in [another run](https://github.com/victorjayeoba/unrun/actions/runs/52521043940) `%branch` took 0.39 seconds and `%switch` 0.72.
+[bench/run.py](bench/run.py) measured these, [bench/results](bench/results) has every sample, and a test fails when this table says anything else. GitHub's servers are not alike, so compare rows only where the CPU is the same: `%branch` took 0.16 seconds in [one run](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) and 0.39 in [another](https://github.com/victorjayeoba/unrun/actions/runs/52521043940).
 
 `spikes/` measures what virtax points can and cannot do for a live Python kernel. The results are in [docs/spike-results.md](docs/spike-results.md).

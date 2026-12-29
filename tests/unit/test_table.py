@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from table import TABLE, comparison, fill, table
+from table import TABLE, _said, comparison, fill, table
 
 HOST = {
     "cpu": "AMD EPYC 7763",
@@ -33,6 +33,10 @@ def results(tmp_path):
 def test_each_row_has_the_median_the_worst_and_how_often_it_ran(results):
     seconds = next(what for what, *_, unit in TABLE if unit == "s")
     assert f"| {seconds} | 0.50 s | 12.0 s | 3 |" in table(results).splitlines()
+
+
+def test_a_short_time_is_not_shown_as_none():
+    assert _said(0.0043, "s") == "0.004 s"
 
 
 def test_the_worst_of_what_should_be_high_is_the_lowest(results):

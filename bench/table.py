@@ -119,7 +119,8 @@ def comparison(results: Path) -> str:
 
 
 def _said(value: float, unit: str) -> str:
-    return f"{value:.{0 if value >= 100 else 1 if value >= 10 else 2}f} {unit}"
+    digits = 0 if value >= 100 else 1 if value >= 10 else 2 if value >= 0.1 else 3
+    return f"{value:.{digits}f} {unit}"
 
 
 def fill(page: str, results: Path) -> str:

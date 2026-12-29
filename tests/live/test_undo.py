@@ -95,7 +95,7 @@ def test_stopping_in_the_middle_of_an_undo_leaves_nothing(client, seconds):
     run(client, "a = 1")
     start(client, "%unrun")
     time.sleep(seconds)
-    client.parent.shutdown_kernel(now=True)
+    client.parent.shutdown_kernel()
 
 
 @pytest.mark.parametrize("seconds", [0.7, 1.0, 1.5])

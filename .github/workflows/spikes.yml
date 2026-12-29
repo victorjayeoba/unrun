@@ -5,7 +5,7 @@ on:
     inputs:
       spikes:
         description: Spikes to run, each on a runner of its own
-        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b", "s12a", "s12b"]'
+        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b", "s12a", "s12b", "s13", "s14"]'
 
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
           sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
       - name: Install virtax
         env:
-          VIRTAX_PUT_AWAY: ${{ matrix.spike == 's2' && '8GiB' || '4GiB' }}
+          VIRTAX_PUT_AWAY: ${{ contains(fromJSON('["s2", "s13"]'), matrix.spike) && '8GiB' || '4GiB' }}
         run: |
           ci/install-virtax.sh
           source .virtax/env

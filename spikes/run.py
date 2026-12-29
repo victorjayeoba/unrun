@@ -23,6 +23,7 @@ from lib import (
     ready,
     remove,
     run,
+    running,
     sh,
     start_from,
     vmm_pss_mib,
@@ -611,6 +612,83 @@ def s12b():
     return after_a_long_cell(WAYS[::-1])
 
 
+def s13():
+    """Coming back to a kernel that was left: from its last point, or by waking it."""
+    machine, kernel = kernel_machine("s13", 3 * GIB)
+    run(kernel, HOLD.format(size=2 * GIB))
+    rows = []
+
+    def back(way, call, *args):
+        machine, back_ms = timed(call, *args)
+        kernel, attach_ms = timed(attach, machine)
+        reads = [timed(run, kernel, "int(a.sum())")[1] for _ in range(2)]
+        row = {"way": way, "back_ms": back_ms, "attach_ms": attach_ms}
+        rows.append(row | {"read_2gib_ms": reads})
+        return machine, kernel
+
+    def wake(machine):
+        return running(client.machine.wake(machine, wait=True))
+
+    for n in range(3):
+        point = capture(machine, f"s13-{n}", 300)
+        _, left_ms = timed(remove, machine)
+        time.sleep(3)
+        room = {"available_mib": available_mib(), "pool_used_mib": pool_used_mib()}
+        machine, kernel = back("point", start_from, point, f"s13-{n}")
+        rows[-1] |= {"left_ms": left_ms} | room
+        run(kernel, "a[:1000] += 1")
+
+        _, left_ms = timed(lambda: client.machine.hibernate(machine, wait=True))
+        time.sleep(3)
+        room = {"available_mib": available_mib(), "pool_used_mib": pool_used_mib()}
+        machine, kernel = back("wake", wake, machine)
+        rows[-1] |= {"left_ms": left_ms} | room
+        run(kernel, "a[:1000] += 1")
+    return rows
+
+
+def s14():
+    """Which of the points after cells have to go before their room comes back."""
+    machine, kernel = kernel_machine("s14", 2 * GIB)
+    run(kernel, HOLD.format(size=300 * 1024**2))
+    rows = []
+
+    def note(what):
+        room = {"available_mib": available_mib(), "pool_used_mib": pool_used_mib()}
+        print(what, room, flush=True)
+        rows.append({"after": what} | room)
+
+    def cells(count):
+        for n in range(count):
+            run(kernel, "a += 1")
+            points.append(capture(machine, f"s14-{n}", 120))
+
+    def removed(count, what):
+        for point in points[:count]:
+            client.point.remove(point)
+        del points[:count]
+        for seconds in (3, 7):
+            time.sleep(seconds)
+            note(f"{what}, {seconds} s on")
+
+    note("start")
+    points = []
+    cells(12)
+    note("12 cells that rewrite 300 MiB, a point after each")
+    removed(6, "the oldest six removed")
+    cells(1)
+    removed(0, "one more cell")
+    removed(len(points) - 1, "all but the last removed")
+    cells(1)
+    removed(1, "one more cell, and the one before it removed")
+    points.append(capture(machine, "s14-again", 120))
+    removed(1, "the last removed, once it was taken again")
+    removed(1, "all removed")
+    points.append(capture(machine, "s14-new", 120))
+    note("a new one")
+    return rows
+
+
 SPIKES = {
     f.__name__: f
     for f in (
@@ -631,6 +709,8 @@ SPIKES = {
         s11b,
         s12a,
         s12b,
+        s13,
+        s14,
     )
 }
 

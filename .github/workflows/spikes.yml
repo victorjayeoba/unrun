@@ -5,7 +5,7 @@ on:
     inputs:
       spikes:
         description: Spikes to run, each on a runner of its own
-        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b"]'
+        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b", "s12a", "s12b"]'
 
 permissions:
   contents: read

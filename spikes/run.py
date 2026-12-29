@@ -554,9 +554,84 @@ def s11b():
     return rounds_of_points(keep_first=False)
 
 
+def after_a_long_cell(ways):
+    """Points inside a cell, one after it, and ways to get the room of the first back."""
+    machine, kernel = rewriting_kernel("s12", 200)
+    rows = []
+
+    def note(what):
+        row = {
+            "after": what,
+            "available_mib": available_mib(),
+            "pool_used_mib": pool_used_mib(),
+        }
+        print(row, flush=True)
+        rows.append(row)
+
+    capture(machine, "s12-before", 120)
+    for way in ways:
+        inside = []
+        for n in range(6):
+            inside.append(capture(machine, f"s12-{n}", 120))
+            time.sleep(1.5)
+        run(kernel, "stop = True")
+        after = capture(machine, "s12-after", 120)
+        note(f"{way}: six points inside the cell and one after it")
+        for point in inside:
+            client.point.remove(point)
+        if way != "the inside ones removed":
+            client.point.remove(after)
+            time.sleep(3 if way == "all removed, a new one 3 s later" else 0)
+            _, ms = timed(capture, machine, "s12-again", 120)
+            rows[-1]["new_one_ready_ms"] = ms
+        for seconds in (3, 7):
+            time.sleep(seconds)
+            note(f"{way}: {seconds} s on")
+        run(
+            kernel,
+            "stop = False; threading.Thread(target=rewrite, daemon=True).start()",
+        )
+    return rows
+
+
+WAYS = [
+    "all removed, a new one at once",
+    "all removed, a new one 3 s later",
+    "the inside ones removed",
+]
+
+
+def s12a():
+    """What gives the room back once a point after the cell is on top."""
+    return after_a_long_cell(WAYS)
+
+
+def s12b():
+    """The same, the other way round."""
+    return after_a_long_cell(WAYS[::-1])
+
+
 SPIKES = {
     f.__name__: f
-    for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9, s10, s11a, s11b)
+    for f in (
+        s1,
+        s2,
+        s3,
+        s4,
+        s5a,
+        s5b,
+        s6,
+        s7a,
+        s7b,
+        s7c,
+        s8,
+        s9,
+        s10,
+        s11a,
+        s11b,
+        s12a,
+        s12b,
+    )
 }
 
 

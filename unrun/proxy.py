@@ -412,12 +412,11 @@ class Proxy:
             if cell.pool_before is None:
                 if used > POOL_SHARE:
                     cell.due = clock() + self.mid_cell_every
-                    raise VmError("points hold half of the server's room already")
+                    raise VmError("half of the server's room is in use already")
                 cell.pool_before = used
             if used - cell.pool_before > MID_SHARE:
                 points = len(self._tree.points(self._branch))
-                await self._drop_mid_points()
-                await self._fill_layers(LAYERS - points)
+                await self._drop_mid_points(LAYERS - points)
                 cell.due, cell.every = clock() + self.mid_cell_every, cell.every * 2
                 cell.pool_before = None
                 return
@@ -426,11 +425,17 @@ class Proxy:
             return
         await self._take_point("mid")
 
-    async def _drop_mid_points(self) -> bool:
+    async def _drop_mid_points(self, layers: int = 1) -> bool:
         """Leaves them for later when storing takes long, for only the layers of stored
-        points can be merged."""
+        points can be merged, and when virtax takes no new point now."""
         if not await self._all_stored(STORE_LIMIT):
             return False
+        if any(point.kind == "mid" for point in self._tree.points(self._branch)):
+            try:
+                await self._fill_layers(max(1, layers))
+            except VmError as error:
+                log.warning("the points inside the cell stay: %s", error)
+                return False
         await self._remove_points(self._tree.drop(self._branch, "mid"))
         return True
 
@@ -509,7 +514,7 @@ class Proxy:
         on = f" on branch {self._branch}" if len(self._tree.branches()) > 1 else ""
         self._warnings["gave up"] = (
             f"unrun cannot go back to before cell {self._done_cell}{on} any more: "
-            "points held half of the server's room\n"
+            "half of the server's room was in use\n"
         )
         clock = asyncio.get_running_loop().time
         enough = self._floor + self._fair_share() / 2

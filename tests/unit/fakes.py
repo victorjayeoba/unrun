@@ -62,6 +62,8 @@ class FakeMachines:
     def capture(self, machine, name):
         self._called("capture", machine, name)
         assert machine not in self._asleep
+        if self.used >= 1:
+            raise VmError("the pool is full")
         time.sleep(self.capture_delay)
         return f"p{next(self._ids)}"
 

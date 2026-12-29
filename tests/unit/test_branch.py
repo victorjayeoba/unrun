@@ -158,7 +158,7 @@ def test_a_branch_after_a_long_cell_drops_the_points_inside_it(
     eventually(lambda: tree.points("main")[-1].kind == "cell")
     before = len(captures(fake))
     run(client, "%branch try")
-    assert captures(fake)[before:] == ["k-main-c1"]
+    assert captures(fake)[before:] == ["k-main-merge", "k-main-c1"]
     assert [p.kind for p in tree.points("main")] == ["cell", "cell"]
 
 

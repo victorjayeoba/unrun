@@ -80,6 +80,56 @@ def test_points_stay_while_there_is_no_room_for_a_new_one(
     assert run(client, "%unrun 3") == "back to before cell 3"
 
 
+def test_the_points_of_a_long_cell_stay_too(client, proxy, fake, tree):
+    run(client, "a = 1")
+    proxy.mid_cell_every = 0.2
+    run(client, "import time; time.sleep(1)")
+    eventually(lambda: tree.points("main")[-1].cell == 2)
+    run(client, "%tree")
+    before = [(point.kind, point.cell) for point in tree.points("main")]
+    assert ("mid", 2) in before and before[-1] == ("cell", 2)
+    fake.used = 1
+    assert run(client, "a = 3") == ""
+    assert [(point.kind, point.cell) for point in tree.points("main")] == before
+    assert "missed a point after cell 3: the pool is full" in run(client, "a = 4")
+    assert run(client, "%unrun 3") == "back to before cell 3"
+
+
+def test_the_points_of_a_long_cell_stay_while_virtax_takes_none(
+    client, proxy, fake, tree, monkeypatch
+):
+    proxy.mid_cell_every = 0.2
+    run(client, "import time; time.sleep(1)")
+    eventually(lambda: tree.points("main")[-1].cell == 1)
+    before = [(point.kind, point.cell) for point in tree.points("main")]
+
+    def fail(machine, name):
+        raise VmError("virtax does not answer")
+
+    monkeypatch.setattr(fake, "capture", fail)
+    run(client, "a = 2")
+    assert [(point.kind, point.cell) for point in tree.points("main")] == before
+    assert run(client, "%unrun 2") == "back to before cell 2"
+
+
+def test_they_stay_too_when_the_next_cell_was_sent_already(
+    client, proxy, fake, tree, monkeypatch
+):
+    proxy.mid_cell_every = 0.2
+    long = start(client, "import time; time.sleep(1.5)")
+    eventually(lambda: len(tree.points("main")) >= 3)
+
+    def fail(machine, name):
+        raise VmError("virtax does not answer")
+
+    monkeypatch.setattr(fake, "capture", fail)
+    before = [point.id for point in tree.points("main")]
+    queued = start(client, "a = 2")
+    assert reply_for(client, long)["status"] == "ok"
+    assert reply_for(client, queued)["status"] == "ok"
+    assert [point.id for point in tree.points("main")] == before
+
+
 def test_they_are_given_up_in_time_on_a_server_that_was_nearly_full(client, fake, tree):
     fake.used = 0.8
     for n in range(3):

@@ -170,7 +170,7 @@ def test_the_next_cell_gives_their_room_back(client, fake, tree):
     old = tree.points("main")[1:]
     time.sleep(0.5)
     run(client, "b = 2")
-    assert sorted(removed(fake)) == sorted(p.id for p in old)
+    assert {p.id for p in old} <= set(removed(fake))
     after = tree.points("main")[1]
     assert (after.kind, after.cell, after.at) == ("cell", 1, old[-1].at)
     assert run(client, "%tree") == "main: start, cell 1, cell 2"
@@ -313,7 +313,7 @@ def test_a_cell_says_that_the_point_before_it_is_missing(client, fake, monkeypat
     capture, lost = fake.capture, []
 
     def fail_twice(machine, name):
-        if len(lost) < 2:
+        if name == "k-main-c1" and len(lost) < 2:
             lost.append(name)
             raise VmError("the pool is full")
         return capture(machine, name)

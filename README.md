@@ -22,7 +22,7 @@ The kernel runs in a [virtax](https://github.com/boxd-sh/virtax) machine, and ev
 | --- | --- | --- |
 | What it does with virtax | A cell ends in a point. Undo, rewind and changing branches start a machine from an earlier point, and an idle notebook is a hibernated machine. | [What it uses of virtax](#what-it-uses-of-virtax), [unrun/vm.py](unrun/vm.py) |
 | How hard the problem is | The kernel is replaced by an earlier one of itself in the middle of a cell, and Jupyter keeps its connection. | [What was hard](#what-was-hard), [unrun/proxy.py](unrun/proxy.py) |
-| How well it is built | Every push runs nine suites on a real virtax, one of which installs everything with the commands on this page. Limits and bad numbers are written down. | [The runs](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml), [Tests](#tests), [Known limits](#known-limits) |
+| How well it is built | Every push runs nine suites on a real virtax, one of which installs everything with the commands on this page. [1,000 of 1,000 rewinds](#1000-rewinds-into-a-cell) into a cell came back right. Limits and bad numbers are written down. | [The runs](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml), [Tests](#tests), [Known limits](#known-limits) |
 | What is new | All of it. The first commit is from 28 December 2026, and there is no earlier code. | [The commits](https://github.com/victorjayeoba/unrun/commits/main) |
 
 Made for the virtax holiday hackathon by Victor Jayeoba. A kernel has 2 CPUs, 2 GiB of memory and no GPU for now, and [restarting it deletes its files](#known-limits).
@@ -167,6 +167,26 @@ Each goes in a cell of its own. [docs/guide.md](docs/guide.md) says how they beh
 Every answer is in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52530055412).
 <!-- /comparison -->
 
+### 1,000 rewinds into a cell
+
+About 100 times a second, a cell adds to a list, writes to a random place in 32 MiB of memory, and adds to a file and to a database in memory. Then it keeps running, spoils its data and fails, or kills the kernel, and we rewind into the middle of it. The same work done again outside the machine says what each part should be. Only the very last step may be half done, as with the stop button. Any other difference, a point newer than asked for, or no answer at all makes the rewind a wrong one. [bench/rewinds.py](bench/rewinds.py)
+
+<!-- rewinds -->
+**1,000 of 1,000 were right**, on 20 servers with 25 in each notebook, in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52608476533).
+
+| The cell | Rewinds | Right | Half took less than | Slowest |
+| --- | --- | --- | --- | --- |
+| still ran | 715 | 715 | 0.68 s | 3.00 s |
+| killed the kernel | 144 | 144 | 0.73 s | 31.6 s |
+| spoiled its data and failed | 141 | 141 | 0.79 s | 2.50 s |
+
+We rewound 3 more notebooks 60 times each. In all of them the first 30 were right.
+<!-- /rewinds -->
+
+- **It took three rounds.** A try with 30 found the first bug. The rounds of 1,000 after it got [948](https://github.com/victorjayeoba/unrun/actions/runs/52588292309), because unrun stopped taking snapshots inside cells after about 17 rewinds of a notebook, and [996](https://github.com/victorjayeoba/unrun/actions/runs/52599969541). None brought back wrong data: unrun went to before the cell instead of into it, and once to a moment 0.15 seconds newer than asked for. We fixed what they found and counted all 1,000 again.
+- **A notebook like this one has room for 30 to 35 rewinds.** Then virtax's pool is too full for snapshots inside cells, and `%unrun` goes back to before the cell and says so. A restart of the kernel gives the room back. So we counted 25 in each notebook, and the three red jobs of the run are the ones with 60.
+- **Eight of the killed kernels took 31 seconds to come back.** Their newest snapshot was from just before the end and died again, which unrun notices after 30 seconds. Then it takes the one before.
+
 ## Measurements
 
 These are from GitHub's free runners, which are virtual machines themselves. virtax is made for real servers, and we have not measured it on one.
@@ -218,7 +238,7 @@ The four times for making new data were 6.4, 9.0, 12.1 and 19.0 seconds, in that
 - A cell that changes or makes much data is slower still, 6.4 seconds against 0.02 for rewriting 500 MiB. The first write to each piece of memory after a snapshot costs extra. On nested servers like ours virtax 0.1.26 made it 2.6 to 5 times slower than 0.1.25 where nothing had read the memory since ([our report](https://github.com/boxd-sh/virtax/issues/3051)).
 - A cell that writes files keeps about 100 MiB of virtax's pool until the kernel restarts, because virtax does not merge the layers of a disk yet ([our report](https://github.com/boxd-sh/virtax/issues/3053)). Sleep and going back give a part of it back.
 - A new branch keeps [about 500 MiB of the pool](docs/spike-results.md#s17-branches-made-quickly), so some forty of them fill one of 32 GiB. After that cells go on without new snapshots, the ones you have stay, and unrun says so. It looks at the room before each snapshot, because one taken while the kernel's disk waits for room holds the kernel still ([our report](https://github.com/boxd-sh/virtax/issues/3052)).
-- unrun cannot tell its snapshots from other data. When more than half of the server's room is in use, by anyone, there are no snapshots inside cells, and a kernel whose own share has grown gives up its older ones. It says both. Giving them up waits up to 10 seconds for the room to come back, and in vain when it is other branches that hold it.
+- unrun cannot tell its snapshots from other data. When more than half of the server's room is in use as a cell begins, by anyone, there are no snapshots inside it until there is room again, and a kernel whose own share has grown gives up its older ones. It says both. Giving them up waits up to 10 seconds for the room to come back, and in vain when it is other branches that hold it.
 
 virtax's developers confirmed all three reports. The fix for the kernel that stands still is due in their next release.
 
@@ -240,9 +260,9 @@ virtax's developers confirmed all three reports. The fix for the kernel that sta
 
 ## Tests
 
-- **On real virtax:** 40 tests in eight suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, kill kernels, restart virtax's control plane, fill the pool, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
+- **On real virtax:** 41 tests in eight suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, kill kernels, restart virtax's control plane, fill the pool, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
 - **This page:** [one more suite](tests/live/test_readme.py) runs the commands under "On a fresh server" as they are written here, on a GitHub runner without virtax and without package lists, and then undoes a cell in JupyterLab.
-- **Without virtax:** 228 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
+- **Without virtax:** 257 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
 
 ```bash
 uv sync

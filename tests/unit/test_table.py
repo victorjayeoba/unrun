@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from table import TABLE, _said, comparison, fill, table
+from table import TABLE, _said, comparison, fill, rewinds, table
 
 HOST = {
     "cpu": "AMD EPYC 7763",
@@ -27,7 +27,25 @@ def results(tmp_path):
         file = tmp_path / f"correct-{tool}.json"
         case = {"A thread that still runs": {"right": right, "got": "it"}}
         file.write_text(json.dumps({"host": HOST, "rows": case}))
+    for seed, missed in ((8, 5), (9, 4)):
+        ends = [("still ran", "no" if n >= missed else None) for n in range(1, 7)]
+        write_rewinds(tmp_path, seed, ends, 6, "one-notebook")
+    for seed in (1, 2):
+        still, killed = "still ran", "killed the kernel"
+        ends = [(still, None), (still, None), (killed, None), (killed, None)]
+        write_rewinds(tmp_path, seed, ends)
     return tmp_path
+
+
+def write_rewinds(results, seed, ends, times=4, name="rewinds"):
+    lines = [{"times": times, "in one notebook": times // 2, "host": HOST}]
+    lines += [
+        {"number": n, "the cell": end, "wrong": wrong, "took": n / 2}
+        for n, (end, wrong) in enumerate(ends, 1)
+    ]
+    file = results / f"{name}/{seed}.jsonl"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("".join(json.dumps(line) + "\n" for line in lines))
 
 
 def test_each_row_has_the_median_the_worst_and_how_often_it_ran(results):
@@ -58,6 +76,33 @@ def test_the_comparison_names_each_run_when_there_are_two(results):
     assert "[Kishu](https://example.test/2)" in last
 
 
+def test_the_rewinds_are_counted_over_all_servers(results):
+    said = rewinds(results)
+    assert "**8 of 8 were right**" in said
+    assert "2 servers" in said and "2 in each notebook" in said
+    assert "https://example.test/1" in said
+    assert "| still ran | 4 | 4 | 0.75 s | 1.00 s |" in said.splitlines()
+    assert "| killed the kernel | 4 | 4 | 1.75 s | 2.00 s |" in said.splitlines()
+
+
+def test_a_wrong_rewind_is_not_right(results):
+    write_rewinds(results, 2, [("still ran", None)] * 3 + [("still ran", "no")])
+    said = rewinds(results)
+    assert "**7 of 8 were right**" in said
+    assert "| still ran | 6 | 5 | 1.00 s | 1.50 s |" in said.splitlines()
+
+
+def test_a_rewind_that_never_came_is_not_right(results):
+    write_rewinds(results, 2, [("still ran", None)] * 2)
+    assert "**6 of 8 were right**" in rewinds(results)
+
+
+def test_it_says_how_often_one_notebook_can_be_rewound(results):
+    last = rewinds(results).splitlines()[-1]
+    assert "2 more notebooks 6 times each" in last
+    assert "first 3 were right" in last
+
+
 def test_it_says_where_each_part_was_measured(results):
     said = table(results)
     assert said.count("https://example.test/1") == 1
@@ -66,18 +111,19 @@ def test_it_says_where_each_part_was_measured(results):
 
 
 def test_it_does_not_call_a_real_server_a_virtual_machine(results):
-    for file in results.iterdir():
+    for file in results.glob("*.json"):
         file.write_text(file.read_text().replace('"nested": true', '"nested": false'))
     assert "inside a virtual machine" not in table(results)
 
 
 def test_only_what_is_between_the_marks_changes(results):
     page = (
+        "<!-- rewinds -->\nold\n<!-- /rewinds -->\n"
         "before\n<!-- comparison -->\nold\n<!-- /comparison -->\n"
         "between\n<!-- numbers -->\nold\n<!-- /numbers -->\nafter\n"
     )
     filled = fill(page, results)
-    assert filled.startswith("before\n<!-- comparison -->\n")
+    assert "\n<!-- /rewinds -->\nbefore\n<!-- comparison -->\n" in filled
     assert "\n<!-- /comparison -->\nbetween\n<!-- numbers -->\n" in filled
     assert filled.endswith("\n<!-- /numbers -->\nafter\n")
     assert "old" not in filled

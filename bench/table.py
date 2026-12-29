@@ -124,13 +124,53 @@ def comparison(results: Path) -> str:
     return "\n".join([*lines, "", where]) + "\n"
 
 
+def rewinds(results: Path) -> str:
+    cells, right, times, runs = {}, 0, 0, set()
+    counted = _counted(results / "rewinds")
+    for head, lines in counted:
+        # One that never came is in no line, and counts as wrong.
+        times += head["times"]
+        runs.add((head["in one notebook"], head["host"]["run"]))
+        for line in lines:
+            took = cells.setdefault(line["the cell"], [])
+            took.append(None if line["wrong"] else line["took"])
+            right += not line["wrong"]
+    [(in_one, run)] = runs
+    lines = [
+        f"**{right:,} of {times:,} were right**, on {len(counted)} servers with "
+        f"{in_one} in each notebook, in [this run]({run}).",
+        "",
+        "| The cell | Rewinds | Right | Half took less than | Slowest |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for cell, all_took in sorted(cells.items(), key=lambda item: -len(item[1])):
+        took = [seconds for seconds in all_took if seconds is not None]
+        times_said = f"{_said(statistics.median(took), 's')} | {_said(max(took), 's')}"
+        lines.append(f"| {cell} | {len(all_took)} | {len(took)} | {times_said} |")
+    long = _counted(results / "one-notebook")
+    [often] = {head["times"] for head, _ in long}
+    misses = [line["number"] for _, lines in long for line in lines if line["wrong"]]
+    lines += [
+        "",
+        f"We rewound {len(long)} more notebooks {often} times each. In all of them the "
+        f"first {min(misses, default=often + 1) - 1} were right.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _counted(folder: Path) -> list[tuple[dict, list[dict]]]:
+    files = [file.read_text().splitlines() for file in folder.glob("*.jsonl")]
+    return [(head, lines) for head, *lines in (map(json.loads, f) for f in files)]
+
+
 def _said(value: float, unit: str) -> str:
     digits = 0 if value >= 100 else 1 if value >= 10 else 2 if value >= 0.1 else 3
     return f"{value:.{digits}f} {unit}"
 
 
 def fill(page: str, results: Path) -> str:
-    for name, write in (("comparison", comparison), ("numbers", table)):
+    parts = (("rewinds", rewinds), ("comparison", comparison), ("numbers", table))
+    for name, write in parts:
         start, end = f"<!-- {name} -->\n", f"<!-- /{name} -->"
         if start not in page or end not in page:
             raise ValueError(f"the page has no {start.strip()} and {end}")

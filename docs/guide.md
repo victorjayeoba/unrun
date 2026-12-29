@@ -10,7 +10,7 @@ Your training loop has run for ten minutes and the loss has just turned into `na
 - The loop does not go on from there. It is stopped, and you have its variables.
 - Time between cells does not count. After a cell has ended, `%unrun 30s` means 30 seconds before its end.
 - For the last minute you have all of these snapshots, then one for each minute, and after 11 minutes one for every ten.
-- They stay until you run the next cell. Once they take more than a quarter of the server's [room](#memory) they are dropped, and from then on they come half as often. There are none while more than half of the room is in use.
+- They stay until you run the next cell. Once they take more than a quarter of the server's [room](#memory) they are dropped, and from then on they come half as often. A cell that begins while more than half of the room is in use has none until there is room again.
 
 What it cannot do:
 

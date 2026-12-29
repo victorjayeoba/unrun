@@ -14,7 +14,8 @@ log = logging.getLogger("unrun")
 
 def main(machines: Machines) -> None:
     """The process that Jupyter starts as the kernel."""
-    logging.basicConfig()
+    logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+    log.setLevel(os.environ.get("UNRUN_LOG", "WARNING"))
     file, name = sys.argv[1:]
     info = json.loads(Path(file).read_text())
     listen = {c: f"tcp://{info['ip']}:{info[f'{c}_port']}" for c in PORTS}

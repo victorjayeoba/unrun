@@ -26,6 +26,7 @@ jobs:
       - uses: ./.github/actions/virtax
       - name: Run
         env:
+          UNRUN_LOG: DEBUG
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 -m venv .venv

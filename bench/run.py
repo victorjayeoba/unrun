@@ -55,6 +55,14 @@ def seconds(call, *args):
     return time.perf_counter() - began, said
 
 
+def taken_back(client, cell, command):
+    undo = start(client, command)
+    ended = reply_for(client, cell)
+    assert ended["ename"] == "Rewound", ended
+    assert reply_for(client, undo)["status"] == "ok"
+    return ended["evalue"]
+
+
 @contextmanager
 def notebook():
     """A kernel as Jupyter starts it."""
@@ -120,8 +128,7 @@ def undo():
         for _ in range(5):
             cell = start(client, "while True: pass")
             time.sleep(1)
-            took.append(seconds(run, client, "%unrun")[0])
-            assert reply_for(client, cell)["ename"] == "Rewound"
+            took.append(seconds(taken_back, client, cell, "%unrun")[0])
         rows["%unrun of a cell that still runs"] = took
     return rows
 
@@ -137,9 +144,8 @@ def inside():
         for _ in range(5):
             cell = start(client, TRAIN.replace("SECONDS", "300"))
             time.sleep(13)
-            took, said = seconds(run, client, "%unrun 1s")
+            took, said = seconds(taken_back, client, cell, "%unrun 1s")
             assert "inside cell" in said, said
-            assert reply_for(client, cell)["ename"] == "Rewound"
             back.append(took)
     return {
         "steps/s without unrun": without,
@@ -153,7 +159,7 @@ def branch():
     rows = {"%branch": [], "%switch": []}
     with notebook() as client:
         run(client, "v = 0")
-        for n in range(10):
+        for n in range(20):
             rows["%branch"].append(seconds(run, client, f"%branch b{n}")[0])
             run(client, f"v = {n}")
             rows["%switch"].append(seconds(run, client, "%switch main")[0])

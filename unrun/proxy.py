@@ -6,6 +6,7 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import zmq
@@ -75,6 +76,16 @@ KERNEL_SOCKETS = {
 
 
 Waiting = deque[tuple[wire.Msg, list[bytes]]]
+
+
+@contextmanager
+def _clocked(call, args):
+    began = time.perf_counter()
+    try:
+        yield
+    finally:
+        took = (time.perf_counter() - began) * 1000
+        log.debug("%s%s took %.0f ms", call.__name__, args, took)
 
 
 class _ShutDown(Exception):
@@ -728,7 +739,8 @@ class Proxy:
             log.warning("could not remove %s: %s", thing, error)
 
     async def _vm(self, call, *args):
-        return await asyncio.to_thread(call, *args)
+        with _clocked(call, args):
+            return await asyncio.to_thread(call, *args)
 
     async def _soon(self, call, *args) -> None:
         """virtax itself waits for as long as it takes."""
@@ -743,7 +755,8 @@ class Proxy:
         making = self._makers.submit(call, *args)
         self._making.add(making)
         making.add_done_callback(self._making.discard)
-        return await asyncio.wrap_future(making)
+        with _clocked(call, args):
+            return await asyncio.wrap_future(making)
 
     # Commands, answered in the kernel's place
 

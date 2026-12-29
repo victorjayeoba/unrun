@@ -116,7 +116,8 @@ class Kishu:
         until = time.monotonic() + 30
         while True:
             try:
-                return self._ask("get", "status")
+                self._ask("get", "status")
+                break
             except requests.ConnectionError:
                 if time.monotonic() > until:
                     raise

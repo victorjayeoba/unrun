@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import virtax
 
+from unrun import vm
 from unrun.vm import VirtaxMachines, VmError
 
 
@@ -115,6 +116,23 @@ def test_points_hold_at_most_the_smaller_of_two_figures(
     )
     machines._client = SimpleNamespace(cluster=SimpleNamespace(totals=lambda: totals))
     assert machines.pool_used() == share
+
+
+def test_a_snapshot_that_does_not_come_says_what_virtax_waits_for(monkeypatch):
+    late = VmError("the snapshot took longer than 30 s")
+    monkeypatch.setattr(vm, "_wait", lambda *args: (_ for _ in ()).throw(late))
+    gone, point = [], SimpleNamespace(id="p1", disks=[SimpleNamespace(disk="d1")])
+    machine = SimpleNamespace(
+        capture=lambda machine, name: point,
+        get=lambda machine: SimpleNamespace(waiting="its disk waits for room"),
+    )
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    machines._client = SimpleNamespace(
+        machine=machine, point=SimpleNamespace(remove=gone.append)
+    )
+    with pytest.raises(VmError, match="longer than 30 s: its disk waits for room"):
+        machines.capture("m1", "c1")
+    assert gone == [point]
 
 
 def test_what_virtax_says_can_make_no_sense():

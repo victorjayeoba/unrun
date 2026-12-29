@@ -33,8 +33,10 @@ HOLD = (
     "import numpy as np, time; data = None; "
     "data = np.random.default_rng(0).integers(0, 200, {}, np.uint8)"
 )
-# Times itself, because the time outside has the snapshot before it in it.
-REWRITE = "t = time.perf_counter(); data += 1; print(time.perf_counter() - t)"
+# These time themselves, because the time outside has the snapshot before it in it.
+TIMED = "import time; t = time.perf_counter(); {}; print(time.perf_counter() - t)"
+MAKE = TIMED.format(HOLD.format(500 * MIB))
+REWRITE = TIMED.format("data += 1")
 TRAIN = """
 import time
 import numpy as np
@@ -100,12 +102,14 @@ def cells():
             # Each has to wait for the snapshot after the one before it.
             small = [seconds(run, client, "x = 1")[0] for _ in range(31)][1:]
             rows[f"a small cell {kind}".strip()] = small
-            run(client, HOLD.format(500 * MIB), 60)
-            behind, rewrite = [], []
+            make, behind, rewrite = [], [], []
+            for _ in range(4):
+                make.append(float(run(client, MAKE, 120).split()[-1]))
             for _ in range(6):
                 behind.append(seconds(run, client, "x = 1")[0])
                 # A notice about points may come before it.
                 rewrite.append(float(run(client, REWRITE, 60).split()[-1]))
+            rows[f"making 500 MiB of new data {kind}".strip()] = make
             rows[f"a small cell behind 500 MiB of new data {kind}".strip()] = behind
             rows[f"rewriting 500 MiB {kind}".strip()] = rewrite
     return rows

@@ -37,6 +37,8 @@ def test_a_cell_sent_in_a_short_absence_of_virtax_control_runs_after_it(client):
 
 def test_a_kernel_is_taken_for_dead_in_a_long_one_and_comes_back_by_unrun(client):
     run(client, "n = 1")
+    # The snapshot of it has to be stored before that.
+    time.sleep(3)
     control("stop")
     try:
         assert reply_for(client, start(client, "n += 1"), 60)["ename"] == "KernelDied"

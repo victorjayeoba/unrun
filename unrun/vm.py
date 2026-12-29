@@ -137,8 +137,12 @@ class VirtaxMachines:
         disk = point.disks[0].disk
         try:
             _wait(lambda: _ready(self._client.disk.get(disk)), 30, "the snapshot")
-        except (VmError, virtax.VirtaxError):
+        except (VmError, virtax.VirtaxError) as error:
+            waiting = self._client.machine.get(machine).waiting
+            # The machine stands still until it is gone.
             self._client.point.remove(point)
+            if waiting and isinstance(error, VmError):
+                raise VmError(f"{error}: {waiting}") from None
             raise
         return point.id
 

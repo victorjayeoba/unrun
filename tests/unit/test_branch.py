@@ -1,13 +1,15 @@
+import re
 import time
 
 import pytest
 from helpers import reply_for, run, start
 from test_proxy import eventually
-from test_rewind import captures, removed, went_back_to
+from test_rewind import STUBBORN, captures, removed, went_back_to
 
 from unrun import proxy as proxy_module
 
 SHORT = "import time; time.sleep(0.7)"
+SLEEP = "import time; time.sleep(300)"
 
 
 @pytest.fixture(autouse=True)
@@ -197,3 +199,110 @@ def test_each_branch_has_its_own_times(client, monkeypatch):
     run(client, "a = 2")
     run(client, "%switch try")
     assert "cell 2 was running at that time" in run(client, "%unrun 0.3s")
+
+
+def die_in_a_long_cell(client, proxy, fake, tree, branch, points=3):
+    proxy.dead_after, proxy.mid_cell_every = 1.0, 0.2
+    cell = start(client, SLEEP)
+    eventually(lambda: sum(p.kind == "mid" for p in tree.points(branch)) >= points)
+    proxy.mid_cell_every = 100
+    fake.kill_kernel()
+    assert reply_for(client, cell)["ename"] == "KernelDied"
+
+
+def test_a_left_dead_branch_keeps_its_newest_point(
+    client, proxy, fake, tree, monkeypatch
+):
+    run(client, "a = 1")
+    run(client, "%branch try")
+    die_in_a_long_cell(client, proxy, fake, tree, "try")
+    newest = tree.points("try")[-1]
+    assert newest.kind == "mid"
+    run(client, "%switch main")
+    now = time.time
+    monkeypatch.setattr(proxy_module.time, "time", lambda: now() + 300)
+    run(client, "b = 1")
+    assert newest in tree.points("try") and newest.id not in removed(fake)
+
+
+def test_a_branch_whose_newest_point_does_not_stop_can_be_reached(
+    client, proxy, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "STOP_LIMIT", 1)
+    run(client, "%branch try")
+    run(client, "a = 1")
+    die_in_a_long_cell(client, proxy, fake, tree, "try", points=1)
+    run(client, "%switch main")
+    fake.goes_on = STUBBORN
+    said = [run(client, "%switch try") for _ in range(2)]
+    assert "on branch try" in said[-1], said
+
+
+def test_a_switch_does_not_lose_what_a_slow_kernel_holds(
+    client, fake, tree, monkeypatch
+):
+    """A widget's callback that holds Python for longer than the answer limit."""
+    monkeypatch.setattr(proxy_module, "ANSWER_LIMIT", 0.5)
+    run(
+        client,
+        "import re\n"
+        "def target(comm, msg):\n"
+        "    global done; done = 1; re.match('(a*)*b', 'a' * 27)\n"
+        "get_ipython().kernel.comm_manager.register_target('t', target)",
+    )
+    run(client, "%branch try")
+    run(client, "b = 1")
+    content = {"comm_id": "c", "target_name": "t", "data": {}}
+    client.shell_channel.send(client.session.msg("comm_open", content))
+    time.sleep(0.3)
+    before = len(captures(fake))
+    said = run(client, "%switch main")
+    saved = captures(fake)[before:]
+    assert saved or "UnrunError" in said or "answer" in said, said
+
+
+def test_cells_behind_a_switch_that_fails_do_not_run(client, fake, tree):
+    """Also when something else that is no cell was sent between them."""
+    run(client, "a = 'main'")
+    run(client, "%branch try")
+    run(client, "a = 'try'")
+    fake.start_delay = 1.5
+    fake.fail_next.add("connect")
+    switch = start(client, "%switch main")
+    eventually(lambda: went_back_to(fake))
+    client.complete("a")
+    after = start(client, "a = 'changed by a cell meant for main'")
+    assert reply_for(client, switch)["status"] == "error"
+    assert reply_for(client, after)["status"] == "aborted"
+
+
+def test_the_advice_for_a_dead_kernel_keeps_the_last_cell(client, proxy, fake, tree):
+    proxy.dead_after = 1.0
+    run(client, "a = 1")
+    run(client, "a = 2")
+    eventually(lambda: len(tree.points("main")) == 3)
+    fake.kill_kernel()
+    advice = re.search(r"%unrun( \d+)?", run(client, "%branch try"))[0]
+    run(client, advice)
+    assert tree.points("main")[-1].cell == 2
+
+
+def test_switch_to_where_you_are_says_when_the_kernel_is_dead(client, proxy, fake):
+    proxy.dead_after = 1.0
+    run(client, "a = 1")
+    fake.kill_kernel()
+    assert "KernelDied" in run(client, "a = 2")
+    assert run(client, "%switch main") != "on branch main, after cell 1"
+
+
+def test_a_switch_that_fails_for_now_does_not_give_up_the_newest_point(
+    client, proxy, fake, tree
+):
+    run(client, "%branch try")
+    die_in_a_long_cell(client, proxy, fake, tree, "try", points=1)
+    newest = tree.points("try")[-1]
+    run(client, "%switch main")
+    fake.fail_next.add("start_from")
+    assert "start_from failed" in run(client, "%switch try")
+    assert "inside cell 1" in run(client, "%switch try")
+    assert newest in tree.points("try")

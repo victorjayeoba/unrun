@@ -149,3 +149,13 @@ def test_render_a_branch_whose_start_was_undone(tree):
     tree.add_branch("try", started_from="p2")
     tree.drop_after("main", "p1")
     assert tree.render("main") == "* main: start, cell 1\n  try, from cell 2"
+
+
+def test_thinning_keeps_the_newest_point_of_a_left_branch():
+    tree = Tree()
+    tree.add_branch("main")
+    tree.add(Point("p", "main", "cell", 1, 0))
+    tree.add_branch("try", started_from="p")
+    for n in range(1, 6):
+        tree.add(Point(f"m{n}", "try", "mid", 2, n * 10))
+    assert "m5" not in [p.id for p in tree.to_remove(now=300)]

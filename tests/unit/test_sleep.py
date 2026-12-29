@@ -5,6 +5,7 @@ from helpers import reply_for, run, start
 from test_proxy import eventually
 
 from unrun import proxy as proxy_module
+from unrun.vm import VmError
 
 
 @pytest.fixture(autouse=True)
@@ -120,3 +121,55 @@ def test_a_cell_sent_as_it_falls_asleep_runs(client, fake):
         time.sleep(0.27 + n / 200)
         assert reply_for(client, start(client, f"a = {n}"))["status"] == "ok"
     assert run(client, "a") == "11"
+
+
+def test_a_cell_after_a_failed_wake_by_a_completion_is_answered(
+    client, proxy, fake, monkeypatch
+):
+    # Its timer goes off after the last cell, and would wake the machine here.
+    monkeypatch.setattr(proxy_module, "LAST_WORD", 0.1)
+    proxy.idle_after = 0.5
+    run(client, "apple = 1")
+    eventually(lambda: asleep(fake))
+    fake.fail_next.add("wake")
+    client.complete("appl")
+    eventually(lambda: fake.names().count("wake") == 1)
+    time.sleep(0.5)
+    assert run(client, "apple", timeout=5) == "1"
+
+
+def test_unrun_helps_when_the_machine_does_not_wake(client, proxy, fake, monkeypatch):
+    run(client, "a = 1")
+    proxy.idle_after = 0.3
+    eventually(lambda: asleep(fake))
+
+    def wake(machine):
+        raise VmError("the machine is lost")
+
+    monkeypatch.setattr(fake, "wake", wake)
+    assert run(client, "%unrun") == "back to before cell 1"
+
+
+def test_an_undo_that_fails_while_it_cannot_wake_can_be_tried_again(
+    client, proxy, fake, monkeypatch
+):
+    run(client, "a = 1")
+    eventually(lambda: asleep(fake))
+    fake.fail_next |= {"wake", "start_from"}
+    assert "start_from failed" in run(client, "%unrun")
+    assert run(client, "a") == "1"
+
+
+def test_a_machine_that_takes_too_long_to_wake_is_said(client, fake, monkeypatch):
+    monkeypatch.setattr(proxy_module, "START_LIMIT", 0.5)
+    run(client, "a = 1")
+    eventually(lambda: asleep(fake))
+    wake = fake.wake
+
+    def slow(machine):
+        monkeypatch.setattr(fake, "wake", wake)
+        time.sleep(2)
+
+    monkeypatch.setattr(fake, "wake", slow)
+    assert "longer than" in run(client, "a")
+    assert run(client, "a") == "1"

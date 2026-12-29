@@ -1,11 +1,14 @@
 """What happens when the points after cells hold too much of the server's memory."""
 
+import time
+
 import pytest
-from helpers import run
+from helpers import reply_for, run, start
 from test_proxy import eventually
 from test_rewind import captures, removed
 
 from unrun import proxy as proxy_module
+from unrun.vm import VmError
 
 
 @pytest.fixture(autouse=True)
@@ -86,3 +89,82 @@ def test_without_a_number_from_virtax_all_stays(client, fake, tree):
     fake.fail_next.add("pool_used")
     assert run(client, "a = 3") == ""
     assert run(client, "%unrun 1") == "back to before cell 1"
+
+
+def test_it_is_said_when_a_command_gave_up_the_points(client, fake, tree, monkeypatch):
+    monkeypatch.setattr(proxy_module, "MERGE_LIMIT", 0.3)
+    fill(client, fake, tree)
+    said = run(client, "%branch try")
+    assert [p.cell for p in tree.points("main")] == [3]
+    fake.used = 0.1
+    said += run(client, "%switch main") + run(client, "a = 1") + run(client, "a = 2")
+    assert "any more" in said, said
+
+
+def test_the_stop_button_works_while_room_is_made(client, fake, tree, monkeypatch):
+    monkeypatch.setattr(proxy_module, "MERGE_LIMIT", 4)
+    fill(client, fake, tree)
+    cell = start(client, "import time; time.sleep(8)")
+    eventually(lambda: "k-main-merge" in captures(fake))
+    time.sleep(0.5)
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    assert reply_for(client, cell)["status"] == "error"
+
+
+def test_a_cell_does_not_wait_long_for_slow_storage_when_full(
+    client, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "MERGE_LIMIT", 0.3)
+    fill(client, fake, tree, cells=2)
+    fake.used, fake.settle_delay = 0.1, 15
+    run(client, "a = 3")
+    fake.used = 0.6
+    asked = time.monotonic()
+    run(client, "a = 4")
+    assert time.monotonic() - asked < 10
+
+
+def test_a_point_that_storage_loses_after_the_others_went_is_told(
+    client, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "MERGE_LIMIT", 0.3)
+    fill(client, fake, tree)
+    capture, settle, again = fake.capture, fake.settle, []
+
+    def note(machine, name):
+        point = capture(machine, name)
+        if name == "k-main-c3":
+            again.append(point)
+        return point
+
+    def lose(point):
+        settle(point)
+        if point in again:
+            raise VmError("the pool is full")
+
+    monkeypatch.setattr(fake, "capture", note)
+    monkeypatch.setattr(fake, "settle", lose)
+    said = run(client, "a = 4")
+    assert "before cell 3 any more" in said
+    said = run(client, "a = 5")
+    undone = run(client, "%unrun 4")
+    assert "back to" in undone or "cell 3" in said, (said, undone)
+
+
+def test_it_is_said_on_which_branch_the_points_were(client, fake, tree):
+    fill(client, fake, tree)
+    fake.used = 0.1
+    run(client, "%branch try")
+    run(client, "a = 3")
+    fake.used = 0.6
+    said = run(client, "%switch main")
+    assert "back to before cell 4 on branch try any more" in said
+
+
+def test_a_point_missed_after_an_undone_cell_is_not_told(client, fake, tree):
+    run(client, "a = 1")
+    eventually(lambda: len(tree.points("main")) == 2)
+    fake.fail_next.add("capture")
+    run(client, "a = 2")
+    assert run(client, "%unrun") == "back to before cell 2"
+    assert run(client, "a = 3") == ""

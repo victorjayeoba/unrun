@@ -476,3 +476,12 @@ def test_what_is_no_message_does_not_end_the_proxy(client):
     run(client, f"{send}([b'x', b'<IDS|MSG>', b'not signed', b'no json'])")
     run(client, f"{send}([b'x'])")
     assert run(client, "1 + 1") == "2"
+
+
+def test_a_silent_request_does_not_swallow_the_warning(client, fake, tree):
+    run(client, "a = 1")
+    eventually(lambda: len(tree.points("main")) == 2)
+    fake.fail_next.add("capture")
+    run(client, "a = 2")
+    reply_for(client, client.execute("1", silent=True))
+    assert "missed a point after cell 2" in run(client, "a = 3")

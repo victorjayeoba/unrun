@@ -51,7 +51,8 @@ MID_SHARE = 0.25
 POOL_SHARE = 0.5
 # Seconds a cell waits for the points inside the last one to be stored.
 STORE_LIMIT = 2
-# Seconds it waits, once in a long while, for virtax to merge what points left.
+# Seconds it waits, once in a long while, for all to be stored, and then for virtax to
+# merge what points left.
 MERGE_LIMIT = 10
 # Seconds that %unrun 30s may go back further than that. For longer ones it is as many
 # as were asked for.
@@ -78,6 +79,10 @@ Waiting = deque[tuple[wire.Msg, list[bytes]]]
 
 class _ShutDown(Exception):
     """Jupyter asked for it."""
+
+
+class DoesNotStop(VmError):
+    """The cell that a point caught in the middle."""
 
 
 @dataclass
@@ -148,7 +153,10 @@ class Proxy:
         self._settling: dict[str, asyncio.Task] = {}
         self._making: set[Future] = set()
         self._undoing = False
-        self._warning = ""
+        # Whether the kernel has not been heard of for long.
+        self._died = False
+        # What the user has yet to be told, one text of each kind.
+        self._warnings: dict[str, str] = {}
         # The least the pool has held since this kernel last gave up its points.
         self._floor = math.inf
 
@@ -219,7 +227,7 @@ class Proxy:
                 self._news.set()
             else:
                 # Never held behind a cell, which may be waiting for just this message.
-                await self._forward("shell", frames)
+                self._tasks.create_task(self._forward("shell", frames))
 
     async def _work(self) -> None:
         self._moment = time.time()
@@ -234,7 +242,7 @@ class Proxy:
                 await self._run_cell(request, frames)
 
     async def _run_cell(self, request: wire.Msg, frames: list[bytes]) -> None:
-        cell = Cell(request)
+        self._running = cell = Cell(request)
         if cell.numbered:
             await self._make_room()
             # The kernel says so too, but an undo may come before that.
@@ -242,11 +250,13 @@ class Proxy:
             self._began[self._branch, self._last_cell] = time.time()
             cell.every = self.mid_cell_every
             cell.due = asyncio.get_running_loop().time() + cell.every
-        if self._warning:
-            text, self._warning = self._warning, ""
-            await self._publish(request, "stream", {"name": "stderr", "text": text})
-        self._running = cell
-        await self._kernel["shell"].send_multipart(frames)
+            if cell.stopped and not cell.over:
+                self._fails(cell)
+                await self._end(cell, "KeyboardInterrupt", "")
+            else:
+                await self._tell_warnings(request)
+        if not cell.over:
+            await self._kernel["shell"].send_multipart(frames)
         while not cell.over:
             try:
                 async with asyncio.timeout_at(cell.due):
@@ -348,20 +358,29 @@ class Proxy:
             return
         self._disconnect()
         try:
-            await self._vm(self._machines.hibernate, self._machine)
+            await self._soon(self._machines.hibernate, self._machine)
             await self._hear_news()
         except VmError as error:
             log.warning("the machine does not sleep: %s", error)
         while error := await self._wake():
-            why = f"the kernel does not wake up: {error}. Run the cell again to retry"
+            why = (
+                f"the kernel does not wake up: {error}. Run the cell again to retry, "
+                f"or %unrun {self._done_cell + 1} to start from its last point"
+            )
             while self._waiting:
-                await self._fail(self._waiting.popleft()[0], "UnrunError", why)
+                request, _ = self._waiting.popleft()
+                if _is_undo(request):
+                    await self._obey(request)
+                    if self._connected.is_set():
+                        return
+                else:
+                    await self._fail(request, "UnrunError", why)
             await self._hear_news()
         self._connected.set()
 
     async def _wake(self) -> VmError | None:
         try:
-            await self._vm(self._machines.wake, self._machine)
+            await self._soon(self._machines.wake, self._machine)
             self._kernel, self._kernel_tasks = await self._connect(self._machine)
         except VmError as error:
             return error
@@ -398,13 +417,16 @@ class Proxy:
     async def _drop_mid_points(self) -> bool:
         """Leaves them for later when storing takes long, for only the layers of stored
         points can be merged."""
-        if self._settling:
-            settling = self._settling.values()
-            _, late = await asyncio.wait(settling, timeout=STORE_LIMIT)
-            if late:
-                return False
+        if not await self._all_stored(STORE_LIMIT):
+            return False
         await self._remove_points(self._tree.drop(self._branch, "mid"))
         return True
+
+    async def _all_stored(self, seconds: float) -> bool:
+        if not self._settling:
+            return True
+        _, late = await asyncio.wait(self._settling.values(), timeout=seconds)
+        return not late
 
     async def _remove_points(self, points: list[Point]) -> None:
         remove = self._machines.remove_point
@@ -416,8 +438,7 @@ class Proxy:
         name = f"{self._name}-{self._branch}-merge"
         for _ in range(missing):
             point = await self._make(self._machines.capture, self._machine, name)
-            settling = self._settle(point, keep=False)
-            self._settling[point] = self._tasks.create_task(settling)
+            self._settling[point] = self._tasks.create_task(self._settle(point))
 
     async def _make_room(self) -> bool:
         """Drops the points inside the last cell, and the others too when all hold too
@@ -428,10 +449,12 @@ class Proxy:
         if not (full or "mid" in kinds) or not await self._answers():
             return False
         if full:
+            if not await self._all_stored(MERGE_LIMIT):
+                return False
             await self._give_up_points()
         elif not await self._drop_mid_points():
             return False
-        points, warning = self._tree.points(self._branch), self._warning
+        points, warnings = self._tree.points(self._branch), dict(self._warnings)
         if points and points[-1].cell == self._done_cell:
             if self._tree.starts_a_branch(points[-1].id):
                 return False
@@ -440,7 +463,7 @@ class Proxy:
         if await self._take_point("cell"):
             return True
         # Without it there is no undo for the next cell.
-        self._warning = warning
+        self._warnings = warnings
         return await self._take_point("cell")
 
     async def _hold_too_much(self) -> bool:
@@ -457,13 +480,12 @@ class Proxy:
     async def _give_up_points(self) -> None:
         """All at once, for the newest holds everything the older ones do. Waits for the
         merge, because a point taken before it would hold on to all that is merged."""
-        if self._settling:
-            await asyncio.wait(self._settling.values())
         points = len(self._tree.points(self._branch))
         await self._remove_points(self._tree.drop(self._branch))
-        self._warning = (
-            f"unrun cannot go back to before cell {self._done_cell} any more: "
-            "its points held half of the server's memory\n"
+        on = f" on branch {self._branch}" if len(self._tree.branches()) > 1 else ""
+        self._warnings["gave up"] = (
+            f"unrun cannot go back to before cell {self._done_cell}{on} any more: "
+            "points held half of the server's memory\n"
         )
         clock = asyncio.get_running_loop().time
         enough, until = self._floor + MID_SHARE / 2, clock() + MERGE_LIMIT
@@ -478,7 +500,14 @@ class Proxy:
             log.warning("could not wait for the room of points: %s", error)
 
     def _warn(self, where: str, cell: int, error: VmError) -> None:
-        self._warning = f"unrun missed a point {where} cell {cell}: {error}\n"
+        self._warnings["missed"] = (
+            f"unrun missed a point {where} cell {cell}: {error}\n"
+        )
+
+    async def _tell_warnings(self, request: wire.Msg) -> None:
+        text, self._warnings = "".join(self._warnings.values()), {}
+        if text:
+            await self._publish(request, "stream", {"name": "stderr", "text": text})
 
     async def _take_point(self, kind: str) -> bool:
         try:
@@ -501,27 +530,34 @@ class Proxy:
         made = await self._make(self._machines.capture, self._machine, name)
         point = Point(made, self._branch, kind, cell, at)
         self._tree.add(point)
-        self._settling[made] = self._tasks.create_task(self._settle(made))
+        self._settling[made] = self._tasks.create_task(self._settle(made, point))
         for old in self._tree.to_remove(at):
             self._tree.remove(old.id)
             self._tasks.create_task(self._tidy(self._machines.remove_point, old.id))
         return point
 
-    async def _settle(self, point: str, keep: bool = True) -> None:
+    async def _settle(self, made: str, point: Point | None = None) -> None:
+        """Waits until it is stored. One that is no point of the tree goes then."""
+        gone = point is None
         try:
-            await self._vm(self._machines.settle, point)
+            await self._vm(self._machines.settle, made)
         except VmError as error:
-            log.warning("point %s was not kept: %s", point, error)
-            self._tree.remove(point)
-            keep = False
-        if not keep:
-            await self._tidy(self._machines.remove_point, point)
-        del self._settling[point]
+            # Not a loss when it was removed in the meantime.
+            if point and point in self._tree.points(point.branch):
+                gone = True
+                self._tree.remove(made)
+                where = "inside" if point.kind == "mid" else "after"
+                self._warn(where, point.cell, error)
+                log.warning("point %s was not kept: %s", made, error)
+        if gone:
+            await self._tidy(self._machines.remove_point, made)
+        del self._settling[made]
 
     async def _until_stored(self, point: Point, branch: str) -> None:
         if point.id in self._settling:
             await asyncio.wait([self._settling[point.id]])
         if point not in self._tree.points(branch):
+            self._warnings.pop("missed", None)
             raise VmError("virtax could not keep that point")
 
     async def _undo(self, command: magics.Command) -> str:
@@ -573,9 +609,7 @@ class Proxy:
                 f"{branch} is already a branch. %switch {branch} goes there"
             )
         if not await self._answers():
-            raise ValueError(
-                "the kernel does not answer. %unrun goes back to before that"
-            )
+            raise self._no_answer()
         point = await self._save()
         self._tree.add_branch(branch, started_from=point.id)
         self._branch = branch
@@ -588,18 +622,34 @@ class Proxy:
         points = self._tree.points(branch)
         if not points:
             raise ValueError(f"no point on branch {branch}")
+        # A dead kernel is left at its last point, from before it died.
+        answers = await self._answers()
+        if not answers and (branch == self._branch or not self._died):
+            raise self._no_answer()
         where = f"on branch {branch}, {_after(points[-1])}"
         if branch != self._branch:
-            # A dead kernel is left at its last point, from before it died.
-            if await self._answers():
+            if answers:
                 await self._save()
-            await self._go_to(points[-1], where, branch)
+            try:
+                await self._go_to(points[-1], where, branch)
+            except DoesNotStop as error:
+                cells = [point for point in points if point.kind == "cell"]
+                if not cells:
+                    raise
+                where = f"on branch {branch}, {_after(cells[-1])}, because {error}"
+                await self._go_to(cells[-1], where, branch)
         return where
+
+    def _no_answer(self) -> ValueError:
+        return ValueError(
+            "the kernel does not answer. Try again when it is done, or go back to its "
+            f"last point with %unrun {self._done_cell + 1}"
+        )
 
     async def _save(self) -> Point:
         """Takes a point of this moment, and waits until it is stored: whoever leaves the
         branch has nothing else to come back to."""
-        self._warning = ""
+        self._warnings.pop("missed", None)
         if not await self._make_room():
             await self._capture("cell")
         *earlier, point = self._tree.points(self._branch)
@@ -624,10 +674,13 @@ class Proxy:
                 self._tasks.create_task(self._tidy(self._machines.remove, machine))
                 raise
             self._disconnect()
+            self._died = False
             self._kernel, self._kernel_tasks = kernel, tasks
             left, self._machine = self._machine, machine
         finally:
-            self._connected.set()
+            # It is closed when the machine sleeps and could not be woken.
+            if not self._kernel["shell"].closed:
+                self._connected.set()
         if cell := self._running:
             if not cell.over:
                 await self._end(cell, "Rewound", f"%unrun went {where}")
@@ -635,6 +688,7 @@ class Proxy:
         self._last_cell = self._done_cell = point.cell
         self._moment = point.at
         self._branch = branch
+        self._warnings.pop("missed", None)
         dropped = self._tree.drop_after(branch, point.id)
         self._tasks.create_task(self._clear_away(left, dropped))
         if point.kind == "mid":
@@ -676,6 +730,14 @@ class Proxy:
     async def _vm(self, call, *args):
         return await asyncio.to_thread(call, *args)
 
+    async def _soon(self, call, *args) -> None:
+        """virtax itself waits for as long as it takes."""
+        try:
+            async with asyncio.timeout(START_LIMIT):
+                await self._vm(call, *args)
+        except TimeoutError:
+            raise VmError(f"it took longer than {START_LIMIT} s") from None
+
     async def _make(self, call, *args) -> str:
         """For calls that make something that will have to be removed."""
         making = self._makers.submit(call, *args)
@@ -707,6 +769,7 @@ class Proxy:
         finally:
             self._undoing = False
         await self._publish(request, "stream", {"name": "stdout", "text": f"{text}\n"})
+        await self._tell_warnings(request)
         ok = {"status": "ok", "execution_count": self._last_cell}
         await self._finish(request, ok | {"user_expressions": {}, "payload": []})
 
@@ -755,7 +818,7 @@ class Proxy:
         kernel["hb"].req_relaxed = kernel["hb"].req_correlate = 1
         for channel, socket in kernel.items():
             socket.connect(endpoints[channel])
-        failure = "the kernel does not answer"
+        failure = VmError("the kernel does not answer")
         try:
             async with asyncio.timeout(30):
                 if in_cell:
@@ -764,12 +827,12 @@ class Proxy:
                 # Control answers in the middle of a cell too.
                 await self._greet(kernel, "control")
             if in_cell:
-                failure = "the cell that was running then does not stop"
+                failure = DoesNotStop("the cell that was running then does not stop")
                 async with asyncio.timeout(STOP_LIMIT):
                     await self._wait_for_stop(kernel)
         except TimeoutError:
             _close(kernel)
-            raise VmError(failure) from None
+            raise failure from None
         tasks = [
             self._tasks.create_task(relay)
             for relay in (
@@ -916,10 +979,10 @@ class Proxy:
             await heartbeat.send(b"ping")
             if await heartbeat.poll(pause * 1000):
                 await heartbeat.recv()
-                heard, died = time.monotonic(), None
+                heard, died, self._died = time.monotonic(), None, False
                 await asyncio.sleep(pause)
             elif time.monotonic() - heard > self.dead_after:
-                died = died or time.time()
+                died, self._died = died or time.time(), True
                 if (cell := self._running) and not cell.over:
                     self._fails(cell)
                     self._moment = died
@@ -949,9 +1012,10 @@ def _acts_on_a_cell(request: wire.Msg) -> bool:
 
 def _is_undo(request: wire.Msg) -> bool:
     try:
-        return magics.parse(request.content["code"]).name == "unrun"
+        command = magics.parse(request.content.get("code", ""))
     except ValueError:
         return False
+    return command is not None and command.name == "unrun"
 
 
 def _is_cell(request: wire.Msg) -> bool:

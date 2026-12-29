@@ -46,7 +46,8 @@ class Tree:
             mids = [p for p in points if p.kind == "mid"]
             kept = _thin([p for p in mids if p.cell == latest], now)
             gone += [p for p in points if p.kind == "cell"][:-CELL_POINTS_KEPT]
-            gone += [p for p in mids if p not in kept]
+            # The newest is all there is of a branch that was left.
+            gone += [p for p in mids if p not in kept and p is not points[-1]]
         origins = self._origins()
         return [p for p in gone if p.id not in origins]
 

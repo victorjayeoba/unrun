@@ -18,6 +18,8 @@ BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
 LABEL = "unrun-kernel"
+# What comes of an answer without the numbers that belong in it.
+NONSENSE = (ArithmeticError, LookupError, ValueError)
 # A machine in which nothing runs is at 0.0, and one busy thread makes it 1.0.
 BUSY_LOAD = 0.1
 # Every point leaves a layer in its machine's memory. virtax merges the layers of removed
@@ -55,7 +57,7 @@ class Machines(Protocol):
 def _vm_errors():
     try:
         yield
-    except (virtax.VirtaxError, OSError) as error:
+    except (virtax.VirtaxError, OSError, *NONSENSE) as error:
         raise VmError(str(error) or type(error).__name__) from error
 
 
@@ -256,6 +258,8 @@ class VirtaxMachines:
 
     async def _listen(self, machine: str) -> Endpoints:
         self._tunnels = self._tunnels or virtax.AsyncClient()
+        for server in self._servers.pop(machine, []):
+            server.close()
         endpoints = {}
         for channel, port in PORTS.items():
 

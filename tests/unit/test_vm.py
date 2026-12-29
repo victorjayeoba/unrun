@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -85,3 +87,27 @@ def test_waking_is_fine_for_a_machine_that_did_not_fall_asleep(wanted, woken):
     machines._client = SimpleNamespace(machine=Sleeper(wanted))
     machines.wake("m1")
     assert machines._client.machine.woken == woken
+
+
+def test_what_virtax_says_can_make_no_sense():
+    """As when no worker is there, or a command says nothing."""
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    none = SimpleNamespace(pool_used=0, workers=0, memory=0)
+    machines._client = SimpleNamespace(cluster=SimpleNamespace(totals=lambda: none))
+    with pytest.raises(VmError):
+        machines.pool_used()
+    for load in ("", "none"):
+        machines._sh = lambda *args, load=load, **options: load
+        with pytest.raises(VmError):
+            machines.busy("m1")
+
+
+def test_waking_again_and_again_does_not_leave_sockets_open():
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    machines._servers, machines._loop, machines._tunnels = {}, loop, object()
+    for _ in range(3):
+        machines.connect("m1")
+    is_open = [s for s in machines._servers["m1"] if s.is_serving()]
+    assert len(is_open) == 5

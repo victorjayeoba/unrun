@@ -1,0 +1,48 @@
+name: rewinds
+
+on:
+  push:
+    paths: [bench/rewinds.py, bench/work.py, .github/workflows/rewinds.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rewinds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rewinds:
+    name: seed ${{ matrix.seed }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [901, 902, 903]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Run
+        env:
+          UNRUN_LOG: DEBUG
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+          source .virtax/env
+          .venv/bin/python bench/rewinds.py 10 ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rewinds-${{ matrix.seed }}
+          path: bench/results/rewinds/
+      - name: What virtax logged
+        if: failure()
+        run: |
+          source .virtax/env || true
+          vx machine list || true
+          vx cluster pool || true
+          sudo journalctl -u virtax-worker --no-pager -n 200 || true
+          sudo journalctl -u virtax-control --no-pager -n 200 || true

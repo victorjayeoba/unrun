@@ -25,6 +25,9 @@ BUSY_LOAD = 0.1
 # Every point leaves a layer in its machine's memory. virtax merges the layers of removed
 # points, and so gives their room back, once there are as many as this.
 LAYERS = 8
+# A machine can stand still while it waits for its snapshot, and a kernel that is silent
+# for 15 s counts as dead. The slowest of 1,700 snapshots that came took 1.4 s.
+SNAPSHOT_LIMIT = 10
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
 
 # Held while making what all kernels share: JupyterLab can start two at once.
@@ -131,12 +134,21 @@ class VirtaxMachines:
     @_vm_errors()
     def capture(self, machine: str, name: str) -> str:
         """Returns once the snapshot is taken, some time before the point is ready."""
+        # Short of room, virtax would hold the machine still until there is some.
+        pool = self._client.cluster.pool()
+        free = sum(volume.size - volume.used for volume in pool.volumes)
+        if free - pool.reserve < MEMORY:
+            raise VmError("points and files have left no room in the pool of virtax")
         point = self._client.machine.capture(machine, name=name)
         # The call answers before the worker takes the snapshot. The point's disk is
         # ready once it has, and only then may the machine go on to other work.
         disk = point.disks[0].disk
         try:
-            _wait(lambda: _ready(self._client.disk.get(disk)), 30, "the snapshot")
+            _wait(
+                lambda: _ready(self._client.disk.get(disk)),
+                SNAPSHOT_LIMIT,
+                "the snapshot",
+            )
         except (VmError, virtax.VirtaxError) as error:
             waiting = self._client.machine.get(machine).waiting
             # The machine stands still until it is gone.

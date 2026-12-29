@@ -8,6 +8,8 @@ import virtax
 from unrun import vm
 from unrun.vm import VirtaxMachines, VmError
 
+GIB = 2**30
+
 
 class Things:
     """The machines, points or disks of a virtax client."""
@@ -118,8 +120,26 @@ def test_points_hold_at_most_the_smaller_of_two_figures(
     assert machines.pool_used() == share
 
 
+def pool(free, reserve):
+    volumes = [
+        SimpleNamespace(size=32 * GIB, used=(32 - free) * GIB),
+    ]
+    return SimpleNamespace(volumes=volumes, reserve=reserve * GIB)
+
+
+def test_a_snapshot_the_pool_has_no_room_for_is_not_asked_for():
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    # virtax would hold the machine still until there is room.
+    machines._client = SimpleNamespace(
+        machine=SimpleNamespace(capture=lambda *args, **options: pytest.fail("asked")),
+        cluster=SimpleNamespace(pool=lambda: pool(free=9, reserve=8)),
+    )
+    with pytest.raises(VmError, match="no room in the pool"):
+        machines.capture("m1", "c1")
+
+
 def test_a_snapshot_that_does_not_come_says_what_virtax_waits_for(monkeypatch):
-    late = VmError("the snapshot took longer than 30 s")
+    late = VmError("the snapshot took longer than 10 s")
     monkeypatch.setattr(vm, "_wait", lambda *args: (_ for _ in ()).throw(late))
     gone, point = [], SimpleNamespace(id="p1", disks=[SimpleNamespace(disk="d1")])
     machine = SimpleNamespace(
@@ -128,9 +148,11 @@ def test_a_snapshot_that_does_not_come_says_what_virtax_waits_for(monkeypatch):
     )
     machines = VirtaxMachines.__new__(VirtaxMachines)
     machines._client = SimpleNamespace(
-        machine=machine, point=SimpleNamespace(remove=gone.append)
+        machine=machine,
+        point=SimpleNamespace(remove=gone.append),
+        cluster=SimpleNamespace(pool=lambda: pool(free=32, reserve=8)),
     )
-    with pytest.raises(VmError, match="longer than 30 s: its disk waits for room"):
+    with pytest.raises(VmError, match="longer than 10 s: its disk waits for room"):
         machines.capture("m1", "c1")
     assert gone == [point]
 

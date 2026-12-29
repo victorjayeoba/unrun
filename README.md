@@ -53,7 +53,7 @@ You have loaded the data and trained for a while, and there are two ways to go o
   fast, from cell 1 of main: cell 2
 ```
 
-- A branch you are not on has no machine. It is its snapshots, and `%switch` starts a machine from the last one. In our tests `%branch` took 0.2 seconds and `%switch` 0.4 to 0.6. Both take longer right after a cell that made a lot of new data, because they wait until all of it is stored.
+- A branch you are not on has no machine. It is its snapshots, and `%switch` starts a machine from the last one. In our tests `%branch` took 0.2 seconds and `%switch` 0.4 to 0.6. Right after a cell that made 512 MiB of new data they took 1.6 to 3.4 seconds, because they wait until all of it is stored.
 - One branch runs at a time, and a command waits for the cells before it, so "Run all" works.
 - Only the kernel changes. The cells and outputs in your notebook stay as they are.
 - Restarting the kernel forgets the branches.
@@ -61,7 +61,7 @@ You have loaded the data and trained for a while, and there are two ways to go o
 ## Memory
 
 - Each branch keeps its last 20 snapshots. When all snapshots on the server hold more than half of its memory, unrun gives up the older ones of the branch you are on and says so under the next cell. You keep your variables, and undo starts again from there. Other branches keep what they hold.
-- After ten minutes in which nothing was asked of the kernel, its machine sleeps and its memory is free for others. The next cell wakes it, which took 1 to 4 seconds with 1 GiB of data. It stays awake while a widget, a thread or a process in it is computing. One that only waits, for a download say, does not count.
+- After ten minutes in which nothing was asked of the kernel, its machine sleeps and its memory is free for others. The next cell wakes it, which took 1 to 7 seconds with 1 GiB of data. It stays awake while a widget, a thread or a process in it is computing. One that only waits, for a download say, does not count.
 
 ## Measurements
 

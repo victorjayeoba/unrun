@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m venv .venv
       - run: .venv/bin/pip install -q -e . --group dev
-      - run: .venv/bin/pytest -v
+      - run: .venv/bin/pytest -v -n 3
 
   virtax:
     runs-on: ubuntu-26.04

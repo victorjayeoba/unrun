@@ -217,7 +217,7 @@ Twelve cells that each rewrite 300 MiB, with a point after each.
 
 The newest point holds everything the older ones do, so the room comes back only when all go. The merge takes a few seconds and needs some room of its own first. A point taken before it is done would hold on to all of it, so unrun waits, and then takes the state of now again.
 
-With that in place, twenty cells that rewrite 700 MiB each kept the pool between 22% and 54% of the memory. The earlier points were given up three times.
+With that in place, twenty cells that rewrite 700 MiB each kept the pool between 18% and 57% of the memory in two runs. The earlier points were given up three and four times.
 
 ## Why the room comes back late
 

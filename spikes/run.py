@@ -3,6 +3,7 @@
 import os
 import json
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -689,6 +690,67 @@ def s14():
     return rows
 
 
+def s15():
+    """What makes a cell that rewrites 700 MiB slow after a point."""
+    machine, kernel = kernel_machine("s15", 2 * GIB)
+    run(kernel, HOLD.format(size=700 * 1024**2))
+    clock = "import time; t = time.monotonic(); {}; print(time.monotonic() - t)"
+    cells = {"write": "a += 1", "read": "a.sum()", "new": "b = a + 1; del b"}
+    rows = []
+
+    def cell(after, kind):
+        cpu = cpu_seconds()
+        inside, outside = timed(run, kernel, clock.format(cells[kind]))
+        used = {name: s - cpu.get(name, 0) for name, s in cpu_seconds().items()}
+        busiest = sorted(used.items(), key=lambda item: -item[1])[:4]
+        row = {
+            "after": after,
+            "cell": kind,
+            "inside_s": round(float(inside), 2),
+            "outside_s": round(outside / 1000, 2),
+            "host_cpu_s": {name: round(s, 1) for name, s in busiest},
+        }
+        print(row, flush=True)
+        rows.append(row)
+
+    def point(name, stored):
+        point = client.machine.capture(machine, name=name)
+        while not client.disk.get(point.disks[0].disk).ready:
+            time.sleep(0.01)
+        if stored:
+            ready(point, 120)
+            time.sleep(5)
+        return point
+
+    for kind in ("write", "write", "read", "new"):
+        cell("no point", kind)
+    for n in range(3):
+        point(f"s15-{n}-stored", True)
+        cell("a stored point", "write")
+        cell("the cell before", "write")
+        storing = point(f"s15-{n}-storing", False)
+        cell("a point still being stored", "write")
+        cell("the cell before", "write")
+        ready(storing, 120)
+        point(f"s15-{n}-read", True)
+        cell("a stored point", "read")
+        cell("the cell before", "write")
+        point(f"s15-{n}-new", True)
+        cell("a stored point", "new")
+        cell("the cell before", "new")
+    return rows
+
+
+def cpu_seconds():
+    """What every program on the host has used so far, by its name."""
+    out = subprocess.run(["ps", "-eo", "comm=,cputimes="], capture_output=True)
+    seconds = {}
+    for line in out.stdout.decode().splitlines():
+        name, used = line.rsplit(None, 1)
+        seconds[name] = seconds.get(name, 0) + int(used)
+    return seconds
+
+
 SPIKES = {
     f.__name__: f
     for f in (
@@ -711,6 +773,7 @@ SPIKES = {
         s12b,
         s13,
         s14,
+        s15,
     )
 }
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Undo, branches and mid-cell rewind for Jupyter, on virtax machines"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["jupyter_client==8.*", "virtax==0.1.25"]
+dependencies = ["jupyter_client==8.*", "virtax==0.1.26"]
 
 [dependency-groups]
 dev = ["ipykernel", "pytest", "pytest-xdist"]

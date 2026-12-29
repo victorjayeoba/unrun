@@ -24,6 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax
+        with:
+          # The machines of forks have 22 GiB between them.
+          put_away: ${{ matrix.bench == 'forks' && '8GiB' || '4GiB' }}
       - name: Run
         env:
           UNRUN_LOG: DEBUG

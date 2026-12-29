@@ -31,15 +31,15 @@ Made for the virtax holiday hackathon by Victor Jayeoba. A kernel has 2 CPUs, 2 
 
 ```mermaid
 flowchart LR
-    lab["JupyterLab"] <--> server["Jupyter server"]
-    server <-->|"five channels,<br/>never reconnected"| proxy["unrun proxy"]
-    proxy <-->|"virtax tunnels"| now["machine<br/>with the kernel"]
-    proxy -->|"capture, create,<br/>hibernate, remove"| api["virtax API"]
-    api -.->|"after each cell and<br/>every 10 s inside one"| points[("points")]
-    points -.->|"undo, rewind, switch"| next["new machine,<br/>same kernel, earlier"]
+    jupyter["Jupyter"] <-->|"five channels,<br/>never reconnected"| proxy["unrun proxy"]
+    proxy <-->|"tunnels"| now["machine with<br/>the kernel"]
+    now -.->|"after each cell and<br/>every 10 s inside"| points[("points")]
+    points -.->|"undo, rewind,<br/>switch"| next["new machine,<br/>same kernel,<br/>earlier"]
+    next ~~~ room[" "]
+    style room fill:none,stroke:none
 ```
 
-Jupyter thinks the proxy is the kernel. The proxy passes messages on, answers the `%` commands itself, and swaps the machine behind it. The kernel is a stock ipykernel, and JupyterLab needs no extension.
+Jupyter thinks the proxy is the kernel. The proxy passes messages on, answers the `%` commands itself, asks virtax for points and machines, and swaps the machine behind it. The kernel is a stock ipykernel, and JupyterLab needs no extension.
 
 This is one cell and its undo:
 

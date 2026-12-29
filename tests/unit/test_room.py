@@ -84,7 +84,7 @@ def test_the_points_of_a_long_cell_stay_too(client, proxy, fake, tree):
     run(client, "a = 1")
     proxy.mid_cell_every = 0.2
     run(client, "import time; time.sleep(1)")
-    eventually(lambda: tree.points("main")[-1].cell == 2)
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
     run(client, "%tree")
     before = [(point.kind, point.cell) for point in tree.points("main")]
     assert ("mid", 2) in before and before[-1] == ("cell", 2)
@@ -100,7 +100,7 @@ def test_the_points_of_a_long_cell_stay_while_virtax_takes_none(
 ):
     proxy.mid_cell_every = 0.2
     run(client, "import time; time.sleep(1)")
-    eventually(lambda: tree.points("main")[-1].cell == 1)
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
     before = [(point.kind, point.cell) for point in tree.points("main")]
 
     def fail(machine, name):

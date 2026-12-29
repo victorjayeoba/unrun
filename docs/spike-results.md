@@ -191,7 +191,7 @@ Removing only the ones inside frees nothing, because the point after the cell st
 
 Every point leaves a layer in the memory of its machine, and removing the point leaves the layer. virtax [merges layers](https://github.com/boxd-sh/virtax/blob/v0.1.25/worker/bin/src/work.rs#L9940) that no point needs, but only when a machine has more than eight. Our first test of the budget ran into that: four points filled a quarter of the memory, all four were removed, and the pool stayed as full as it was.
 
-unrun now takes as many short-lived points as are missing to a merge, so that there are eight layers besides the one in use. In the same test the pool then went from 54% of the memory to 26%.
+unrun now takes as many short-lived points as are missing to a merge, so that there are eight layers besides the one in use. In the same test the pool then went from 54% of the memory to 24%.
 
 ## How long a rewind into a cell takes
 

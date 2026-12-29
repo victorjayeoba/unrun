@@ -1,4 +1,5 @@
 import time
+from itertools import accumulate
 
 from helpers import run, start
 
@@ -41,7 +42,8 @@ def test_points_inside_a_cell_stay_within_their_share(client, machines):
         held.append(machines.pool_used())
         time.sleep(2)
     print("pool, as a share of memory:", " ".join(f"{share:.2f}" for share in held))
-    falls = [before - after for before, after in zip(held, held[1:])]
+    # A merge can take longer than there is between two of these.
+    falls = [peak - share for peak, share in zip(accumulate(held, max), held)]
     assert max(falls) > 0.1
     assert max(held) - held[0] < 0.6
     assert "inside cell 1" in run(client, "%unrun 1s")

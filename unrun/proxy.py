@@ -528,11 +528,13 @@ class Proxy:
         failure = "the kernel does not answer"
         try:
             async with asyncio.timeout(30):
+                if in_cell:
+                    # First of all, so that little of the cell runs again.
+                    await self._ask(kernel, "control", "interrupt_request")
                 # Control answers in the middle of a cell too.
                 await self._greet(kernel, "control")
             if in_cell:
                 failure = "the cell that was running then does not stop"
-                await self._ask(kernel, "control", "interrupt_request")
                 async with asyncio.timeout(STOP_LIMIT):
                     # Shell answers once the cell is over, and all it said is by then
                     # behind us.

@@ -1,8 +1,7 @@
 """How much of the pool a machine keeps when it writes one small file between points,
-and only its newest point is kept. The worker's journal says how many layers its disk
-has, so it is read with sudo. It needs only the virtax SDK."""
+and only its newest point is kept. It reads the worker's journal with sudo, to see how
+often the disk was frozen. It needs only the virtax SDK."""
 
-import re
 import subprocess
 import time
 
@@ -17,21 +16,15 @@ def used():
     return sum(volume.used for volume in client.cluster.pool().volumes) // 2**20
 
 
-def frozen_layers(disk):
-    """The layers of `disk` frozen so far that are whole in the pool, and their places."""
-    journal = subprocess.run(
+def journal(words, disk):
+    """The lines of the worker's journal with `words` that name `disk`."""
+    lines = subprocess.run(
         ["sudo", "journalctl", "-u", "virtax-*", "--no-pager", "-o", "cat"],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout
-    layers = dict(
-        re.findall(
-            rf"a frozen layer is whole in the pool layer=({disk}\.\w+).*? places=(\d+)",
-            journal,
-        )
-    )
-    return len(layers), sum(map(int, layers.values()))
+    ).stdout.splitlines()
+    return [line for line in lines if words in line and disk in line]
 
 
 def rounds(name, script):
@@ -64,15 +57,15 @@ def rounds(name, script):
     for seconds in (10, 30):
         time.sleep(seconds)
     print(f"| {name} | no point left, 40 s later | {used() - start} MiB |")
-    layers, places = frozen_layers(disk)
+    frozen = journal("live layer is frozen", disk)
+    whole = journal("a frozen layer is whole in the pool", disk)
     client.machine.stop(of, force=True, wait=True)
     time.sleep(2)
     client.machine.remove(of, disks="all")
     time.sleep(10)
     print(f"| {name} | the machine and its disk removed | {used() - start} MiB |")
-    print(
-        f"{name}: {layers} layers of its disk were frozen, {places} places", flush=True
-    )
+    print(f"{name}: its disk was frozen {len(frozen)} times, {len(whole)} said whole")
+    print(*frozen[-1:], *whole[-1:], sep="\n", flush=True)
 
 
 print("| Machine | After | Pool used, above the start |")

@@ -35,9 +35,11 @@ def machine(name):
 
 
 def listen(command):
+    rest = b""
     for event in command:
         if isinstance(event, virtax.Output):
-            heard.append((time.monotonic(), int(event.bytes.split()[-1])))
+            *lines, rest = (rest + event.bytes).split(b"\n")
+            heard.extend((time.monotonic(), int(line)) for line in lines)
 
 
 def seen(of):
@@ -51,6 +53,8 @@ def watch(what, seconds):
         if not said or said[-1][1] != seen(watched):
             said.append((round(time.monotonic() - began), seen(watched)))
         time.sleep(1)
+    if not listening.is_alive():
+        raise RuntimeError("nobody listens to the counting machine any more")
     times = [began, *(at for at, _ in heard if at > began), time.monotonic()]
     silence = max(later - earlier for earlier, later in pairwise(times))
     print(
@@ -71,7 +75,8 @@ def capture(name, timeout):
 
 filler, watched = machine("filler"), machine("watched")
 counting = client.inside.exec(watched, ["python", "-u", "-c", COUNT])
-threading.Thread(target=listen, args=(counting,), daemon=True).start()
+listening = threading.Thread(target=listen, args=(counting,), daemon=True)
+listening.start()
 time.sleep(2)
 
 print("| The counting machine | For | It counted | Longest silence |")

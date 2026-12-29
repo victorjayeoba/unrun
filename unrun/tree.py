@@ -16,7 +16,8 @@ class Point:
 class Tree:
     def __init__(self):
         self._points: list[Point] = []
-        self._branches: dict[str, dict] = {}
+        # The point that each branch started from. The first one has none.
+        self._branches: dict[str, str | None] = {}
 
     def add(self, point: Point) -> None:
         self._points.append(point)
@@ -67,28 +68,31 @@ class Tree:
         self._points = [p for p in self._points if p not in dropped]
         return dropped
 
-    def set_branch(
-        self, name: str, machine: str, started_from: str | None = None
-    ) -> None:
-        """Without `started_from`, a branch keeps the one it has."""
-        origin = started_from or self._origin(name)
-        self._branches[name] = {"machine": machine, "started_from": origin}
+    def add_branch(self, name: str, started_from: str | None = None) -> None:
+        self._branches[name] = started_from
 
-    def branches(self) -> dict[str, str]:
-        return {name: branch["machine"] for name, branch in self._branches.items()}
+    def branches(self) -> list[str]:
+        return list(self._branches)
 
-    def render(self) -> str:
+    def starts_a_branch(self, point_id: str) -> bool:
+        return point_id in self._origins()
+
+    def render(self, current: str) -> str:
         lines = []
         for name in self._branches:
-            points = self.points(name)
+            points, line = self.points(name), name
             if self._origin(name):
                 origin, *points = points
-                name += f", from {_labels([origin])}"
-            lines.append(f"{name}: {_labels(points)}" if points else name)
+                line += f", from {_labels([origin])}"
+                if origin.branch != name:
+                    line += f" of {origin.branch}"
+            if len(self._branches) > 1:
+                line = f"{'*' if name == current else ' '} {line}"
+            lines.append(f"{line}: {_labels(points)}" if points else line)
         return "\n".join(lines)
 
     def _origin(self, branch: str) -> str | None:
-        return self._branches.get(branch, {}).get("started_from")
+        return self._branches.get(branch)
 
     def _origins(self) -> dict[str | None, str]:
         return {self._origin(name): name for name in self._branches}

@@ -130,10 +130,11 @@ class Proxy:
         self._key = key
         self._name = kernel
         self._branch = branch
+        self._tree.add_branch(branch)
         self._session = uuid.uuid4().hex
         # The last cell the kernel was given, and the last one it got to the end of.
         self._last_cell = self._done_cell = 0
-        self._began: dict[int, float] = {}
+        self._began: dict[tuple[str, int], float] = {}
         # The moment that a kernel between two cells is still in.
         self._moment = 0.0
         self._running: Cell | None = None
@@ -167,7 +168,6 @@ class Proxy:
                 except VmError as error:
                     await self._explain(error)
                 self._kernel, self._kernel_tasks = connection
-                self._tree.set_branch(self._branch, self._machine)
                 self._connected.set()
                 self._tasks.create_task(self._receive())
                 self._tasks.create_task(self._work())
@@ -231,7 +231,7 @@ class Proxy:
             await self._make_room()
             # The kernel says so too, but an undo may come before that.
             self._last_cell = self._done_cell + 1
-            self._began[self._last_cell] = time.time()
+            self._began[self._branch, self._last_cell] = time.time()
             cell.every = self.mid_cell_every
             cell.due = asyncio.get_running_loop().time() + cell.every
         if self._warning:
@@ -262,7 +262,7 @@ class Proxy:
     def _take_command(self) -> tuple[wire.Msg, list[bytes]] | None:
         """The next command that acts on the running cell: no other came before it."""
         for waiting in self._waiting:
-            if _is_ours(waiting[0]):
+            if _acts_on_a_cell(waiting[0]):
                 self._waiting.remove(waiting)
                 return waiting
             if Cell(waiting[0]).numbered:
@@ -353,44 +353,56 @@ class Proxy:
             settling = self._settle(point, keep=False)
             self._settling[point] = self._tasks.create_task(settling)
 
-    async def _make_room(self) -> None:
+    async def _make_room(self) -> bool:
         """Drops the points inside the last cell. The point after it is taken again,
-        because their room stays in use for as long as an older one is on top."""
+        because their room stays in use for as long as an older one is on top. Returns
+        whether it was."""
         kinds = {point.kind for point in self._tree.points(self._branch)}
         if "mid" not in kinds or not await self._answers():
-            return
+            return False
         if not await self._drop_mid_points():
-            return
+            return False
         points, warning = self._tree.points(self._branch), self._warning
         if points and points[-1].cell == self._done_cell:
+            if self._tree.starts_a_branch(points[-1].id):
+                return False
             self._tree.remove(points[-1].id)
             await self._tidy(self._machines.remove_point, points[-1].id)
-        if not await self._take_point("cell"):
-            # Without it there is no undo for the next cell.
-            self._warning = warning
-            await self._take_point("cell")
+        if await self._take_point("cell"):
+            return True
+        # Without it there is no undo for the next cell.
+        self._warning = warning
+        return await self._take_point("cell")
 
     def _warn(self, where: str, cell: int, error: VmError) -> None:
         self._warning = f"unrun missed a point {where} cell {cell}: {error}\n"
 
     async def _take_point(self, kind: str) -> bool:
+        try:
+            await self._capture(kind)
+        except VmError as error:
+            if kind == "mid":
+                self._warn("inside", self._last_cell, error)
+            else:
+                self._warn("after", self._done_cell, error)
+            return False
+        return True
+
+    async def _capture(self, kind: str) -> Point:
         if kind == "mid":
             cell, at = self._last_cell, time.time()
             name = f"{self._name}-{self._branch}-c{cell}-mid"
         else:
             cell, at = self._done_cell, self._moment
             name = f"{self._name}-{self._branch}-c{cell}"
-        try:
-            point = await self._make(self._machines.capture, self._machine, name)
-        except VmError as error:
-            self._warn("inside" if kind == "mid" else "after", cell, error)
-            return False
-        self._tree.add(Point(point, self._branch, kind, cell, at))
-        self._settling[point] = self._tasks.create_task(self._settle(point))
+        made = await self._make(self._machines.capture, self._machine, name)
+        point = Point(made, self._branch, kind, cell, at)
+        self._tree.add(point)
+        self._settling[made] = self._tasks.create_task(self._settle(made))
         for old in self._tree.to_remove(at):
             self._tree.remove(old.id)
             self._tasks.create_task(self._tidy(self._machines.remove_point, old.id))
-        return True
+        return point
 
     async def _settle(self, point: str, keep: bool = True) -> None:
         try:
@@ -403,6 +415,12 @@ class Proxy:
             await self._tidy(self._machines.remove_point, point)
         del self._settling[point]
 
+    async def _until_stored(self, point: Point, branch: str) -> None:
+        if point.id in self._settling:
+            await asyncio.wait([self._settling[point.id]])
+        if point not in self._tree.points(branch):
+            raise VmError("virtax could not keep that point")
+
     async def _undo(self, command: magics.Command) -> str:
         if command.seconds is not None:
             point, where = self._point_of_age(command.seconds)
@@ -411,13 +429,11 @@ class Proxy:
             point = self._tree.before_cell(self._branch, cell)
             if not point:
                 missing = f"no point before cell {cell}" if cell else "nothing to undo"
+                if self._branch != self._tree.branches()[0]:
+                    missing += f" on branch {self._branch}"
                 raise ValueError(missing)
             where = f"back to before cell {cell}"
-        if point.id in self._settling:
-            await asyncio.wait([self._settling[point.id]])
-            if point not in self._tree.points(self._branch):
-                raise VmError("virtax could not keep that point")
-        await self._go_to(point, where)
+        await self._go_to(point, where, self._branch)
         return where
 
     def _point_of_age(self, age: float) -> tuple[Point, str]:
@@ -434,7 +450,7 @@ class Proxy:
         extra = back - age
         if not inside:
             ran = after <= self._last_cell
-            extra = now - age - self._began[after] if ran else 0
+            extra = now - age - self._began[self._branch, after] if ran else 0
         if extra > max(age, MORE):
             if inside:
                 hint = f"%unrun {math.ceil(back)}s goes there"
@@ -446,11 +462,59 @@ class Proxy:
             return point, f"back to {back:.0f} s earlier, inside cell {point.cell}"
         return point, f"back to before cell {after}"
 
-    async def _go_to(self, point: Point, where: str) -> None:
+    async def _start_branch(self, branch: str) -> str:
+        """The machine goes on as the new branch. The point taken now is all there is to
+        the state the old one was left in, and costs nothing that undo does not."""
+        if branch in self._tree.branches():
+            raise ValueError(
+                f"{branch} is already a branch. %switch {branch} goes there"
+            )
+        if not await self._answers():
+            raise ValueError(
+                "the kernel does not answer. %unrun goes back to before that"
+            )
+        point = await self._save()
+        self._tree.add_branch(branch, started_from=point.id)
+        self._branch = branch
+        return f"on branch {branch}, {_after(point)}"
+
+    async def _switch(self, branch: str) -> str:
+        branches = self._tree.branches()
+        if branch not in branches:
+            raise ValueError(f"no branch {branch}, only {' and '.join(branches)}")
+        points = self._tree.points(branch)
+        if not points:
+            raise ValueError(f"no point on branch {branch}")
+        where = f"on branch {branch}, {_after(points[-1])}"
+        if branch != self._branch:
+            # A dead kernel is left at its last point, from before it died.
+            if await self._answers():
+                await self._save()
+            await self._go_to(points[-1], where, branch)
+        return where
+
+    async def _save(self) -> Point:
+        """Takes a point of this moment, and waits until it is stored: whoever leaves the
+        branch has nothing else to come back to."""
+        if not await self._make_room():
+            await self._capture("cell")
+        self._warning = ""
+        *earlier, point = self._tree.points(self._branch)
+        await self._until_stored(point, self._branch)
+        for old in earlier:
+            # Nothing goes back to these any more, and only so many points are kept.
+            if (old.kind, old.cell) == ("cell", point.cell):
+                if not self._tree.starts_a_branch(old.id):
+                    self._tree.remove(old.id)
+                    await self._tidy(self._machines.remove_point, old.id)
+        return point
+
+    async def _go_to(self, point: Point, where: str, branch: str) -> None:
         """Replaces the machine by a new one that carries on from the point."""
+        await self._until_stored(point, branch)
         self._connected.clear()
         try:
-            machine = await self._start_from(point)
+            machine = await self._start_from(point, branch)
             try:
                 kernel, tasks = await self._connect(machine, point.kind == "mid")
             except VmError:
@@ -467,14 +531,14 @@ class Proxy:
             cell.cut_off = True
         self._last_cell = self._done_cell = point.cell
         self._moment = point.at
-        dropped = self._tree.drop_after(self._branch, point.id)
-        self._tree.set_branch(self._branch, machine)
+        self._branch = branch
+        dropped = self._tree.drop_after(branch, point.id)
         self._tasks.create_task(self._clear_away(left, dropped))
         if point.kind == "mid":
             await self._take_point("cell")
 
-    async def _start_from(self, point: Point) -> str:
-        name = f"{self._name}-{self._branch}"
+    async def _start_from(self, point: Point, branch: str) -> str:
+        name = f"{self._name}-{branch}"
         start = self._make(self._machines.start_from, point.id, name)
         starting = self._tasks.create_task(_outcome(start))
         done, _ = await asyncio.wait([starting], timeout=START_LIMIT)
@@ -526,10 +590,12 @@ class Proxy:
             match command.name:
                 case "unrun":
                     text = await self._undo(command)
+                case "branch":
+                    text = await self._start_branch(command.branch)
+                case "switch":
+                    text = await self._switch(command.branch)
                 case "tree":
-                    text = self._tree.render()
-                case name:
-                    raise ValueError(f"%{name} does not work yet")
+                    text = self._tree.render(self._branch)
         except (ValueError, VmError) as error:
             given_up = self._give_up_waiting(request)
             await self._fail(request, "UnrunError", str(error))
@@ -761,6 +827,16 @@ def _is_ours(request: wire.Msg) -> bool:
         return True
 
 
+def _acts_on_a_cell(request: wire.Msg) -> bool:
+    """The other commands wait until the cell is over, as they do in a notebook whose
+    cells are all run at once."""
+    try:
+        command = magics.parse(request.content.get("code", ""))
+    except ValueError:
+        return True
+    return command is not None and command.name in ("unrun", "tree")
+
+
 def _is_undo(request: wire.Msg) -> bool:
     try:
         return magics.parse(request.content["code"]).name == "unrun"
@@ -770,6 +846,12 @@ def _is_undo(request: wire.Msg) -> bool:
 
 def _is_cell(request: wire.Msg) -> bool:
     return Cell(request).numbered and not _is_ours(request)
+
+
+def _after(point: Point) -> str:
+    if point.kind == "mid":
+        return f"inside cell {point.cell}"
+    return f"after cell {point.cell}" if point.cell else "at the start"
 
 
 async def _outcome(call) -> tuple[str | None, VmError | None]:

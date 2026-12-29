@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 USAGE = {
     "unrun": "%unrun takes nothing, a cell number like 3, or a time like 30s or 2m",
-    "branch": "%branch takes one name for the new branch",
+    "branch": "%branch takes one name for the new branch, of at most 50 characters",
     "switch": "%switch takes the name of one branch",
     "tree": "%tree takes nothing",
 }
@@ -25,7 +25,7 @@ def parse(code: str) -> Command | None:
     match name, (line[2] or "").split():
         case "unrun" | "tree", []:
             return Command(name)
-        case "branch" | "switch", [branch]:
+        case "branch" | "switch", [branch] if len(branch) <= 50:
             return Command(name, branch=branch)
         case "unrun", [when]:
             if re.fullmatch(r"[1-9]\d*", when):

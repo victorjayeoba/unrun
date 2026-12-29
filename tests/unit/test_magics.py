@@ -39,6 +39,7 @@ def test_leaves_other_cells_to_the_kernel(code):
         ("%unrun 3 4", "%unrun takes"),
         ("%branch", "%branch takes"),
         ("%branch two words", "%branch takes"),
+        ("%branch " + 51 * "a", "%branch takes"),
         ("%switch", "%switch takes"),
         ("%tree main", "%tree takes"),
     ],

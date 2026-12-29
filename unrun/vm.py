@@ -292,7 +292,13 @@ def _ready(thing) -> bool:
 
 def _wait(done, seconds: float, what: str) -> None:
     deadline = time.monotonic() + seconds
-    while not done():
+    while True:
+        try:
+            if done():
+                return
+        except virtax.Unavailable as error:
+            # A connection can break, and what is waited for goes on without it.
+            log.info("asking again about %s: %s", what, error)
         if time.monotonic() > deadline:
             raise VmError(f"{what} took longer than {seconds} s")
         time.sleep(0.02)

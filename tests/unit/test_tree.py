@@ -44,7 +44,7 @@ def test_keeps_last_20_cell_points(tree):
 
 def test_keeps_last_20_cell_points_of_each_branch(tree):
     add_cells(tree, 20)
-    tree.set_branch("try", "m2", started_from="p19")
+    tree.add_branch("try", started_from="p19")
     for n in range(20, 41):
         tree.add(Point(f"t{n}", "try", "cell", n, float(n)))
     assert ids(tree.to_remove(now=50.0)) == ["t20"]
@@ -52,7 +52,7 @@ def test_keeps_last_20_cell_points_of_each_branch(tree):
 
 def test_never_removes_a_branch_origin(tree):
     add_cells(tree, 30)
-    tree.set_branch("try", "m2", started_from="p3")
+    tree.add_branch("try", started_from="p3")
     assert "p3" not in ids(tree.to_remove(now=30.0))
 
 
@@ -78,7 +78,7 @@ def test_drop_mids_leaves_the_others_and_what_a_branch_started_from(tree):
     for i in (1, 2, 3):
         tree.add(Point(f"m{i}", "main", "mid", 2, 2.0 + i))
     tree.add(Point("c2", "main", "cell", 2, 9.0))
-    tree.set_branch("try", "m2", started_from="m2")
+    tree.add_branch("try", started_from="m2")
     assert ids(tree.drop_mids("main")) == ["m1", "m3"]
     assert ids(tree.points("main")) == ["p0", "p1", "m2", "c2"]
 
@@ -91,7 +91,7 @@ def test_remove_forgets_the_point(tree):
 
 def test_undo_forgets_the_abandoned_future(tree):
     add_cells(tree, 5)
-    tree.set_branch("try", "m2", started_from="p3")
+    tree.add_branch("try", started_from="p3")
     assert ids(tree.drop_after("main", "p1")) == ["p2", "p4"]
     tree.add(Point("q2", "main", "cell", 2, 9.0))
     assert tree.before_cell("main", 3).id == "q2"
@@ -99,8 +99,8 @@ def test_undo_forgets_the_abandoned_future(tree):
 
 def test_an_abandoned_origin_leaves_the_branch_that_was_undone(tree):
     add_cells(tree, 5)
-    tree.set_branch("try", "m2", started_from="p3")
-    tree.set_branch("again", "m3", started_from="p3")
+    tree.add_branch("try", started_from="p3")
+    tree.add_branch("again", started_from="p3")
     tree.drop_after("main", "p1")
     tree.add(Point("m", "main", "mid", 2, 9.0))
     assert ids(tree.points("main")) == ["p0", "p1", "m"]
@@ -111,25 +111,33 @@ def test_an_abandoned_origin_leaves_the_branch_that_was_undone(tree):
 
 def test_first_undo_on_a_branch_goes_back_to_where_it_started(tree):
     add_cells(tree, 4)
-    tree.set_branch("try", "m2", started_from="p3")
+    tree.add_branch("try", started_from="p3")
     tree.add(Point("t4", "try", "cell", 4, 9.0))
     assert tree.before_cell("try", 4).id == "p3"
     assert ids(tree.drop_after("try", "p3")) == ["t4"]
-    tree.set_branch("try", "m3")
     assert tree.before_cell("try", 4).id == "p3"
-    assert tree.branches() == {"try": "m3"}
 
 
 def test_render(tree):
+    tree.add_branch("main")
     add_cells(tree, 3)
+    tree.add(Point("again", "main", "cell", 2, 4.0))
     tree.add(Point("m1", "main", "mid", 3, 5.0))
     tree.add(Point("m2", "main", "mid", 3, 6.0))
-    tree.set_branch("main", "m1")
-    tree.set_branch("try", "m2", started_from="p2")
-    tree.set_branch("new", "m3", started_from="p2")
+    assert tree.render("main") == "main: start, cell 1, cell 2, 2 inside cell 3"
+    tree.add_branch("try", started_from="p2")
+    tree.add_branch("new", started_from="p2")
     tree.add(Point("t3", "try", "cell", 3, 9.0))
-    assert tree.render() == (
-        "main: start, cell 1, cell 2, 2 inside cell 3\n"
-        "try, from cell 2: cell 3\n"
-        "new, from cell 2"
+    assert tree.render("try") == (
+        "  main: start, cell 1, cell 2, 2 inside cell 3\n"
+        "* try, from cell 2 of main: cell 3\n"
+        "  new, from cell 2 of main"
     )
+
+
+def test_render_a_branch_whose_start_was_undone(tree):
+    tree.add_branch("main")
+    add_cells(tree, 3)
+    tree.add_branch("try", started_from="p2")
+    tree.drop_after("main", "p1")
+    assert tree.render("main") == "* main: start, cell 1\n  try, from cell 2"

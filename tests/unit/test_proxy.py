@@ -118,7 +118,7 @@ def test_unrun_moves_to_the_new_machine_and_removes_the_old(client, fake, tree):
     run(client, "%unrun")
     eventually(lambda: "remove_point" in fake.names())
     old, new = [args[0] for name, *args in fake.calls if name == "connect"]
-    assert tree.branches() == {"main": new}
+    assert fake.machines() == [new]
     assert [args for name, *args in fake.calls if name == "remove"] == [[old]]
 
 

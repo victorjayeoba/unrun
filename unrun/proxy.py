@@ -44,7 +44,8 @@ STOP_LIMIT = 10
 ANSWER_LIMIT = 2
 # Share of a worker's memory that the points inside a cell may take.
 MID_SHARE = 0.25
-# Seconds more than it was asked to that %unrun may take back, or as much again.
+# Seconds that %unrun 30s may go back further than that. For longer ones it is as many
+# as were asked for.
 MORE = 60
 
 LAB_SOCKETS = {
@@ -242,7 +243,7 @@ class Proxy:
         await self._skip(cell.skipped)
         if cell.numbered and not cell.cut_off:
             self._done_cell, self._moment = self._last_cell, time.time()
-            if self._waiting and not _is_ours(self._waiting[0][0]):
+            if self._waiting and _is_cell(self._waiting[0][0]):
                 await self._drop_mid_points()
             await self._take_point("cell")
 
@@ -295,6 +296,8 @@ class Proxy:
             await self._take_point("mid")
 
     async def _drop_mid_points(self) -> None:
+        if self._settling:
+            await asyncio.wait(self._settling.values())
         dropped = self._tree.drop_mids(self._branch)
         remove = self._machines.remove_point
         await asyncio.gather(*(self._tidy(remove, point.id) for point in dropped))
@@ -305,8 +308,6 @@ class Proxy:
         kinds = {point.kind for point in self._tree.points(self._branch)}
         if "mid" not in kinds or not await self._answers():
             return
-        if self._settling:
-            await asyncio.wait(self._settling.values())
         await self._drop_mid_points()
         last = self._tree.points(self._branch)[-1]
         if last.cell == self._done_cell:
@@ -671,6 +672,10 @@ def _is_ours(request: wire.Msg) -> bool:
         return magics.parse(request.content.get("code", "")) is not None
     except ValueError:
         return True
+
+
+def _is_cell(request: wire.Msg) -> bool:
+    return Cell(request).numbered and not _is_ours(request)
 
 
 async def _outcome(call) -> tuple[str | None, VmError | None]:

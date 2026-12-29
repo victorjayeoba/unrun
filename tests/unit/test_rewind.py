@@ -143,6 +143,22 @@ def test_a_command_that_comes_as_the_cell_ends_still_finds_them(client, fake, tr
     assert "inside cell 1" in run(client, "%unrun 0.3s")
 
 
+def test_silent_code_after_the_cell_leaves_them(client):
+    start(client, "import time; time.sleep(1)")
+    run(client, "a = 1", silent=True)
+    assert "inside cell 1" in run(client, "%unrun 0.3s")
+
+
+def test_a_point_is_not_removed_before_it_is_stored(client, fake):
+    fake.settle_delay = 0.7
+    start(client, "import time; time.sleep(1.2)")
+    run(client, "b = 2")
+    eventually(lambda: removed(fake))
+    calls = [call for call in fake.calls if call[0] in ("settled", "remove_point")]
+    for point in removed(fake):
+        assert calls.index(("settled", point)) < calls.index(("remove_point", point))
+
+
 def test_a_cell_sent_after_a_failure_runs(client, fake, tree):
     failed = start(client, "import time; time.sleep(1); 1 / 0")
     before = start(client, "a = 'not run'")

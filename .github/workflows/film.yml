@@ -1,0 +1,43 @@
+name: film
+
+on:
+  push:
+    branches: [film]
+
+permissions:
+  contents: read
+
+jobs:
+  take:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        take: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install unrun, and what draws and encodes
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e . --group dev --group lab
+          mkdir -p .venv/share/jupyter/lab/settings
+          cp film/overrides.json .venv/share/jupyter/lab/settings/
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-inter fonts-jetbrains-mono
+      - uses: ./.github/actions/virtax
+      - name: Record
+        run: |
+          source .virtax/env
+          PYTHONPATH=tests:tests/live .venv/bin/python film/record.py
+      - name: Encode
+        if: always()
+        run: python3 film/encode.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: take-${{ matrix.take }}
+          path: |
+            results/film/take.mp4
+            results/film/take.json
+            results/film/last.png

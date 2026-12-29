@@ -1,0 +1,6 @@
+{
+  "@jupyterlab/apputils-extension:notification": { "fetchNews": "false", "checkForUpdates": false },
+  "@jupyterlab/apputils-extension:themes": { "theme": "JupyterLab Dark" },
+  "@jupyterlab/notebook-extension:tracker": { "windowingMode": "none" },
+  "@jupyterlab/terminal-extension:plugin": { "fontSize": 12, "theme": "dark" }
+}

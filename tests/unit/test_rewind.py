@@ -12,9 +12,17 @@ STUBBORN = """
 import time
 while True:
     try:
-        time.sleep(1)
+        print('on'); time.sleep(1)
     except KeyboardInterrupt:
         pass
+"""
+DEAF_ONCE = """
+import time
+try:
+    while True:
+        print('on'); time.sleep(0.01)
+except KeyboardInterrupt:
+    time.sleep(300)
 """
 
 
@@ -99,6 +107,13 @@ def test_a_cell_that_does_not_stop_leaves_the_kernel_as_it_was(
     assert run(client, "a") == "1"
 
 
+def test_a_stop_that_gets_lost_is_sent_again(client, fake, tree):
+    fake.goes_on = DEAF_ONCE
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+
+
 def test_time_stands_still_between_cells(client, fake, tree):
     run(client, "import time; time.sleep(1)")
     time.sleep(1)
@@ -175,14 +190,33 @@ def test_they_all_go_when_they_take_too_much_room(client, fake, tree):
     cell = start(client, SLEEP)
     eventually(lambda: len(inside(tree)) >= 3)
     before = {p.id for p in inside(tree)}
-    fake.used = 0.3
-    eventually(lambda: set(removed(fake)) >= before)
+    fake.used, fake.used_once_merged = 0.3, 0.2
+    eventually(lambda: "merge" in fake.names())
+    assert set(removed(fake)) >= before
+    points = 1 + len(removed(fake))
+    assert ("merge", "m1", points) in fake.calls
     # What is in use now is where the next count starts, so they are taken again.
+    eventually(lambda: len(inside(tree)) >= 1)
+    fake.used = 0.4
     eventually(lambda: len(inside(tree)) >= 2)
     first, second = inside(tree)[:2]
     assert second.at - first.at >= 0.35
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     reply_for(client, cell)
+
+
+def test_none_are_taken_any_more_when_their_room_does_not_come_back(client, fake, tree):
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 1)
+    fake.used = fake.used_once_merged = 0.3
+    eventually(lambda: "merge" in fake.names())
+    taken = fake.names().count("capture")
+    time.sleep(1.5)
+    assert fake.names().count("capture") == taken
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    reply_for(client, cell)
+    said = run(client, "a = 1")
+    assert "inside cell 1" in said and "did not come back" in said
 
 
 def test_unrun_does_not_lose_much_more_than_it_was_asked_to(

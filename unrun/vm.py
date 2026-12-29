@@ -18,6 +18,8 @@ BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
 LABEL = "unrun-kernel"
+# virtax leaves the memory of a machine in as many layers as this before it merges any.
+LAYERS = 8
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
 
 # Held while making what all kernels share: JupyterLab can start two at once.
@@ -38,6 +40,7 @@ class Machines(Protocol):
     def start_from(self, point: str, name: str) -> str: ...
     def connect(self, machine: str) -> Endpoints: ...
     def pool_used(self) -> float: ...
+    def merge(self, machine: str, points: int) -> None: ...
     def hibernate(self, machine: str) -> None: ...
     def wake(self, machine: str) -> None: ...
     def remove(self, machine: str) -> None: ...
@@ -157,6 +160,16 @@ class VirtaxMachines:
         """What is kept in the pool, as a share of the memory of one worker."""
         totals = self._client.cluster.totals()
         return totals.pool_used * totals.workers / totals.memory
+
+    @_vm_errors()
+    def merge(self, machine: str, points: int) -> None:
+        """Has virtax give back the room of points that were removed, which it does by
+        merging the layers they left. The machine had that many points, each of them a
+        layer, and what is missing to a merge comes from points that are not kept."""
+        for _ in range(LAYERS - points):
+            point = self.capture(machine, "merge")
+            self.settle(point)
+            self._client.point.remove(point)
 
     @_vm_errors()
     def hibernate(self, machine: str) -> None:

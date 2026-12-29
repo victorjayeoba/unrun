@@ -40,6 +40,8 @@ LAST_WORD = 5
 MAKE_LIMIT = 2
 # Seconds a cell that a point caught in the middle may take to stop.
 STOP_LIMIT = 10
+# Seconds after which it is told to stop once more.
+STOP_AGAIN = 2
 # Seconds within which a kernel that lives answers.
 ANSWER_LIMIT = 2
 # Share of a worker's memory that the points inside a cell may take.
@@ -83,10 +85,13 @@ class Cell:
     skipped: Waiting = field(default_factory=deque)
     # Ended by the proxy, so the kernel is not in the state after it.
     cut_off: bool = False
-    # When the next point inside it is due, by the event loop's clock, how many seconds
-    # lie between two, and what the pool held before the first.
+    # When the next point inside it is due, by the event loop's clock, and how many
+    # seconds lie between two.
     due: float | None = None
     every: float = 0.0
+    # What the pool held before the first of them, and before the first of those that
+    # are there now.
+    pool_at_first: float | None = None
     pool_before: float | None = None
 
     @property
@@ -275,7 +280,7 @@ class Proxy:
 
     async def _look_inside(self, cell: Cell) -> None:
         """Takes a point inside the running cell, or drops them all when they take too
-        much room. Then they come half as often, so they reach back twice as far."""
+        much room. From then on they come half as often, to reach back twice as far."""
         clock = asyncio.get_running_loop().time
         cell.due = clock() + cell.every
         # A kernel that does not answer now would not do so after an undo either.
@@ -283,17 +288,24 @@ class Proxy:
             return
         try:
             used = await self._vm(self._machines.pool_used)
+            if cell.pool_at_first is None:
+                cell.pool_at_first = used
+            if cell.pool_before is None:
+                cell.pool_before = used
+                if used - cell.pool_at_first > MID_SHARE:
+                    cell.due = None
+                    raise VmError("the room of the earlier ones did not come back")
+            if used - cell.pool_before > MID_SHARE:
+                points = len(self._tree.points(self._branch))
+                await self._drop_mid_points()
+                await self._make(self._machines.merge, self._machine, points)
+                cell.due, cell.every = clock() + self.mid_cell_every, cell.every * 2
+                cell.pool_before = None
+                return
         except VmError as error:
             self._warn("inside", self._last_cell, error)
             return
-        if cell.pool_before is None:
-            cell.pool_before = used
-        if used - cell.pool_before > MID_SHARE:
-            await self._drop_mid_points()
-            cell.due, cell.every = clock() + self.mid_cell_every, cell.every * 2
-            cell.pool_before = None
-        else:
-            await self._take_point("mid")
+        await self._take_point("mid")
 
     async def _drop_mid_points(self) -> None:
         if self._settling:
@@ -536,9 +548,7 @@ class Proxy:
             if in_cell:
                 failure = "the cell that was running then does not stop"
                 async with asyncio.timeout(STOP_LIMIT):
-                    # Shell answers once the cell is over, and all it said is by then
-                    # behind us.
-                    await self._greet(kernel, "shell")
+                    await self._wait_for_stop(kernel)
         except TimeoutError:
             _close(kernel)
             raise VmError(failure) from None
@@ -553,6 +563,16 @@ class Proxy:
             )
         ]
         return kernel, tasks
+
+    async def _wait_for_stop(self, kernel: dict) -> None:
+        """Shell answers once the cell is over, and all it said is by then behind us."""
+        while True:
+            try:
+                async with asyncio.timeout(STOP_AGAIN):
+                    return await self._greet(kernel, "shell")
+            except TimeoutError:
+                # ipykernel can lose a stop that comes in the middle of a print.
+                await self._ask(kernel, "control", "interrupt_request")
 
     def _disconnect(self) -> None:
         for task in self._kernel_tasks:

@@ -25,9 +25,10 @@ class FakeMachines:
         self.settle_delay = 0.0
         self.start_delay = 0.0
         self.fail_next = set()
-        # What a kernel that `start_from` starts is in the middle of.
+        # What a kernel that `start_from` starts is in the middle of. It has to print.
         self.goes_on = ""
         self.used = 0.0
+        self.used_once_merged = 0.0
         self._folder = folder
         self._folder.mkdir(exist_ok=True)
         self._processes = {}
@@ -76,13 +77,17 @@ class FakeMachines:
             client.load_connection_file(str(self._folder / f"{machine}.json"))
             client.start_channels()
             start(client, self.goes_on)
-            while client.get_iopub_msg(timeout=20)["msg_type"] != "execute_input":
+            while client.get_iopub_msg(timeout=20)["msg_type"] != "stream":
                 pass
         return machine
 
     def pool_used(self):
         self._called("pool_used")
         return self.used
+
+    def merge(self, machine, points):
+        self._called("merge", machine, points)
+        self.used = self.used_once_merged
 
     def connect(self, machine):
         self._called("connect", machine)

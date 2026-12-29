@@ -37,10 +37,8 @@ def test_training_goes_back_to_before_the_loss_was_nan(client):
     ended = reply_for(client, cell)
     assert ended["ename"] == "Rewound" and "inside cell 1" in ended["evalue"]
     assert reply_for(client, undo)["status"] == "ok"
-    assert run(client, "len(losses) > 100 and np.isfinite(losses).all()") == "True"
-    assert (
-        run(client, "losses[-1] < losses[0] and np.isfinite(weights).all()") == "True"
-    )
+    assert run(client, "len(losses) > 100 and losses[-1] < losses[0]") == "True"
+    assert run(client, "bool(np.isfinite([*losses, *weights]).all())") == "True"
     # The same training can go on from there.
     more = (
         "for _ in range(9): weights -= 0.001 * inputs.T @ (inputs @ weights - wanted)"

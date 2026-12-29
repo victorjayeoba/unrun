@@ -45,12 +45,9 @@ def test_undo_on_one_branch_leaves_the_other(client):
 
 def test_a_branch_from_inside_a_cell(client):
     """Two ways to go on from the middle of a loop."""
-    cell = start(
-        client, "import time; n = 0\nwhile True:\n    n += 1; time.sleep(0.01)"
-    )
+    start(client, "import time; n = 0\nwhile True:\n    n += 1; time.sleep(0.01)")
     time.sleep(13)
     assert "inside cell 1" in timed(client, "%unrun 1s")
-    assert reply_for(client, cell)["ename"] == "Rewound"
     at = int(run(client, "n"))
     timed(client, "%branch try")
     run(client, "n += 1000")

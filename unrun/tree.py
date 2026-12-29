@@ -61,10 +61,11 @@ class Tree:
         self._points = [p for p in self._points if p not in dropped]
         return dropped
 
-    def drop_mids(self, branch: str) -> list[Point]:
+    def drop(self, branch: str, kind: str | None = None) -> list[Point]:
+        """Forgets the branch's points, of one kind or all, but no branch's start."""
         origins = self._origins()
-        mids = [p for p in self.points(branch) if p.kind == "mid"]
-        dropped = [p for p in mids if p.id not in origins]
+        points = [p for p in self.points(branch) if kind in (None, p.kind)]
+        dropped = [p for p in points if p.id not in origins]
         self._points = [p for p in self._points if p not in dropped]
         return dropped
 

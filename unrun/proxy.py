@@ -51,6 +51,8 @@ MID_SHARE = 0.25
 POOL_SHARE = 0.5
 # Seconds a cell waits for the points inside the last one to be stored.
 STORE_LIMIT = 2
+# Seconds it waits, once in a long while, for virtax to merge what points left.
+MERGE_LIMIT = 10
 # Seconds that %unrun 30s may go back further than that. For longer ones it is as many
 # as were asked for.
 MORE = 60
@@ -143,6 +145,8 @@ class Proxy:
         self._making: set[Future] = set()
         self._undoing = False
         self._warning = ""
+        # The least the pool has held since this kernel last gave up its points.
+        self._floor = math.inf
 
     async def run(self) -> None:
         self._news = asyncio.Event()
@@ -339,10 +343,12 @@ class Proxy:
             _, late = await asyncio.wait(settling, timeout=STORE_LIMIT)
             if late:
                 return False
-        dropped = self._tree.drop_mids(self._branch)
-        remove = self._machines.remove_point
-        await asyncio.gather(*(self._tidy(remove, point.id) for point in dropped))
+        await self._remove_points(self._tree.drop(self._branch, "mid"))
         return True
+
+    async def _remove_points(self, points: list[Point]) -> None:
+        remove = self._machines.remove_point
+        await asyncio.gather(*(self._tidy(remove, point.id) for point in points))
 
     async def _fill_layers(self, missing: int) -> None:
         """Makes up the layers that virtax needs for a merge, by points that go as soon
@@ -354,13 +360,16 @@ class Proxy:
             self._settling[point] = self._tasks.create_task(settling)
 
     async def _make_room(self) -> bool:
-        """Drops the points inside the last cell. The point after it is taken again,
-        because their room stays in use for as long as an older one is on top. Returns
-        whether it was."""
+        """Drops the points inside the last cell, and the others too when all hold too
+        much. The point after it is taken again, because their room stays in use for as
+        long as an older one is on top. Returns whether it was."""
         kinds = {point.kind for point in self._tree.points(self._branch)}
-        if "mid" not in kinds or not await self._answers():
+        full = await self._hold_too_much()
+        if not (full or "mid" in kinds) or not await self._answers():
             return False
-        if not await self._drop_mid_points():
+        if full:
+            await self._give_up_points()
+        elif not await self._drop_mid_points():
             return False
         points, warning = self._tree.points(self._branch), self._warning
         if points and points[-1].cell == self._done_cell:
@@ -373,6 +382,40 @@ class Proxy:
         # Without it there is no undo for the next cell.
         self._warning = warning
         return await self._take_point("cell")
+
+    async def _hold_too_much(self) -> bool:
+        """Whether points hold more than half of the memory, and a good part of it since
+        this kernel last gave up its own. The rest may be other notebooks'."""
+        try:
+            used = await self._vm(self._machines.pool_used)
+        except VmError as error:
+            log.warning("could not tell how much the points hold: %s", error)
+            return False
+        self._floor = min(self._floor, used)
+        return used > POOL_SHARE and used - self._floor > MID_SHARE
+
+    async def _give_up_points(self) -> None:
+        """All at once, for the newest holds everything the older ones do. Waits for the
+        merge, because a point taken before it would hold on to all that is merged."""
+        if self._settling:
+            await asyncio.wait(self._settling.values())
+        points = len(self._tree.points(self._branch))
+        await self._remove_points(self._tree.drop(self._branch))
+        self._warning = (
+            f"unrun cannot go back to before cell {self._done_cell} any more: "
+            "its points held half of the server's memory\n"
+        )
+        clock = asyncio.get_running_loop().time
+        enough, until = self._floor + MID_SHARE / 2, clock() + MERGE_LIMIT
+        try:
+            await self._fill_layers(LAYERS - points)
+            while (used := await self._vm(self._machines.pool_used)) > enough:
+                if clock() > until:
+                    break
+                await asyncio.sleep(0.2)
+            self._floor = used
+        except VmError as error:
+            log.warning("could not wait for the room of points: %s", error)
 
     def _warn(self, where: str, cell: int, error: VmError) -> None:
         self._warning = f"unrun missed a point {where} cell {cell}: {error}\n"
@@ -496,9 +539,9 @@ class Proxy:
     async def _save(self) -> Point:
         """Takes a point of this moment, and waits until it is stored: whoever leaves the
         branch has nothing else to come back to."""
+        self._warning = ""
         if not await self._make_room():
             await self._capture("cell")
-        self._warning = ""
         *earlier, point = self._tree.points(self._branch)
         await self._until_stored(point, self._branch)
         for old in earlier:

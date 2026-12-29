@@ -79,8 +79,16 @@ def test_drop_mids_leaves_the_others_and_what_a_branch_started_from(tree):
         tree.add(Point(f"m{i}", "main", "mid", 2, 2.0 + i))
     tree.add(Point("c2", "main", "cell", 2, 9.0))
     tree.add_branch("try", started_from="m2")
-    assert ids(tree.drop_mids("main")) == ["m1", "m3"]
+    assert ids(tree.drop("main", "mid")) == ["m1", "m3"]
     assert ids(tree.points("main")) == ["p0", "p1", "m2", "c2"]
+
+
+def test_drop_all_leaves_what_a_branch_started_from(tree):
+    add_cells(tree, 3)
+    tree.add(Point("m1", "main", "mid", 3, 5.0))
+    tree.add_branch("try", started_from="p1")
+    assert ids(tree.drop("main")) == ["p0", "p2", "m1"]
+    assert ids(tree.points("main")) == ["p1"]
 
 
 def test_remove_forgets_the_point(tree):

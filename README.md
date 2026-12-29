@@ -34,7 +34,7 @@ Your training loop has run for ten minutes and the loss has just turned into `na
 
 - While a cell runs there is a snapshot every 10 seconds. You land on the newest one that is old enough, and the answer says how far back that was.
 - The loop does not go on from there. It is stopped, and you have its variables.
-- The snapshots inside a cell stay until you run the next one. When they fill a quarter of the server's memory they are dropped, and from then on they come half as often.
+- The snapshots inside a cell stay until you run the next one. Once they take more than a quarter of the server's memory they are dropped, and from then on they come half as often.
 
 What it cannot do:
 

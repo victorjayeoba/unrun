@@ -1,10 +1,10 @@
 # What virtax points can do for a live Python kernel
 
-Measured on 28 December 2026 with virtax 0.1.25, before any of unrun was written, to decide what to build.
+Measured with virtax 0.1.25 to decide what to build: s1 to s10 on 28 December 2026, before any of unrun was written, the rest on 29 December.
 
 **Host:** free GitHub-hosted `ubuntu-26.04` runners, 4 vCPU and 15 GiB of memory, kernel 7.0, virtax installed on one node. The runners are virtual machines themselves, so every number is nested. Each test had a fresh runner, some AMD EPYC and some Intel Xeon, so compare numbers inside a table and not between tables. Every test ran once unless a row says otherwise.
 
-The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447) and [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783).
+The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880) and [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112).
 
 To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.py s3` on a host that has virtax.
 
@@ -16,7 +16,7 @@ To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.p
 | Rewind to the middle of a running cell? | Go | s6: the cell went on running in the restored kernel, and an interrupt left its variables usable |
 | How does Jupyter reach the kernel? | virtax tunnels, no public ports | s3: a heartbeat takes 0.9 ms |
 | When may the next cell start? | As soon as the disk in `point.disks` is ready, usually 0.2 s after a small cell and about 0.6 s per GiB of new data | s4: 0 of 20 snapshots had the next cell in them. When `machine.capture` returned, 5 of 5 did. s8 shows why |
-| How often to take a point inside a cell? | Every 10 s, within a budget. When the budget is used up, drop every mid-cell point and start again | s5: the cell keeps 94.5% of its speed, but room runs out. s10: room comes back when all points are gone, not when only the old ones are |
+| How often to take a point inside a cell? | Every 10 s, within a budget. When the budget is used up, drop every mid-cell point and start again | s5: the cell keeps 94.5% of its speed, but room runs out. s10 to s12: room comes back when they all go together, and only once virtax merges the layers they left |
 | How many points to keep? | 20 per branch | s7: 89 were held at once and the oldest still started. What ran out was room in the pool |
 | Are branches cheap? | Yes | s2: five more kernels on the same 2 GiB cost 255 MiB together |
 
@@ -160,4 +160,47 @@ A cell rewrites 200 MiB at 100 MB/s while twelve points are taken and kept.
 | woken, which took 0.2 s | 12.1 GiB | 2.1 GiB |
 | the machine removed | 12.8 GiB | 0 |
 
-Not tested: whether the room also comes back when one older point is kept, such as the one before the cell.
+## s11: getting the room back while an older point is kept
+
+The same cell, three rounds of ten points, all ten removed after each round. The machine runs on.
+
+| | Pool used, ten points | 3 s after removing them | Host memory available, ten points | 10 s after removing them |
+|---|---|---|---|---|
+| An older point is kept, round 1 | 4,928 MiB | 1,984 MiB | 10,625 MiB | 12,242 MiB |
+| round 2 | 5,376 MiB | 2,176 MiB | 10,315 MiB | 12,127 MiB |
+| round 3 | 5,376 MiB | 2,176 MiB | 10,237 MiB | 12,464 MiB |
+| No older point, round 1 | 3,968 MiB | 1,472 MiB | 11,069 MiB | 12,427 MiB |
+| round 2 | 4,480 MiB | 1,856 MiB | 10,793 MiB | 12,255 MiB |
+| round 3 | 4,608 MiB | 1,984 MiB | 10,750 MiB | 12,201 MiB |
+
+So the point before the cell can stay. The use does not grow from round to round.
+
+## s12: getting the room back after a long cell
+
+Six points inside a cell and one after it.
+
+| Removed | Pool used, before and after | Host memory available, before and after |
+|---|---|---|
+| only the six inside | 5,312 and 4,992 MiB, 3,712 and 3,392 MiB | 11,161 and 11,157 MiB, 11,785 and 11,783 MiB |
+| all seven, and the last one taken again at once | 3,648 and 2,304 MiB, 6,464 and 5,184 MiB | 11,583 and 12,287 MiB, 10,323 and 10,986 MiB |
+| all seven, and the last one taken again after 3 s | 4,480 and 3,328 MiB, 5,632 and 4,416 MiB | 11,457 and 12,026 MiB, 10,593 and 11,447 MiB |
+
+Removing only the ones inside frees nothing, because the point after the cell stands on what they hold. Taking that one again took 48 to 991 ms.
+
+## Why the room comes back late
+
+Every point leaves a layer in the memory of its machine, and removing the point leaves the layer. virtax [merges layers](https://github.com/boxd-sh/virtax/blob/v0.1.25/worker/bin/src/work.rs#L9940) that no point needs, but only when a machine has more than eight. Our first test of the budget ran into that: four points filled a quarter of the memory, all four were removed, and the pool stayed as full as it was.
+
+unrun now takes as many short-lived points as are missing to a merge. In the same test the pool then went from 54% of the memory to 26%.
+
+## How long a rewind into a cell takes
+
+Four rewinds for each of three loops, by 2 seconds each. The restored kernel is still running the loop, so the first thing it gets is an interrupt. We first asked it whether it was awake, which cost time and let the loop run on.
+
+| The loop | Whole rewind | With the question first | The loop ran on for | With the question first |
+|---|---|---|---|---|
+| sleeps 10 ms at a time | 406 to 563 ms | 677 to 1,092 ms | 105 to 123 ms | 198 to 260 ms |
+| plain Python | 449 to 648 ms | 972 to 1,398 ms | 153 to 201 ms | 453 to 472 ms |
+| numpy on 32 MB | 785 to 1,337 ms | 1,631 to 3,813 ms | one step at most | |
+
+ipykernel can lose an interrupt that comes in the middle of a `print`: 12 of 303 on a Mac, without virtax. A second one always worked, so unrun sends another after 2 seconds.

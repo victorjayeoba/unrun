@@ -21,12 +21,26 @@ Pick **Python 3 (unrun)** in the launcher. The first start on a cluster builds t
 | --- | --- |
 | `%unrun` | go back to before the last cell, or take back the one that is running |
 | `%unrun 3` | go back to before cell 3 |
-| `%unrun 30s` | go back to the newest snapshot that is at least 30 seconds old |
+| `%unrun 30s` | go back 30 seconds, also into the middle of a cell |
 | `%tree` | see the snapshots you can go back to |
 
 The kernel sees the disk of its machine, not the folder your notebook is in. Download data in a cell, and undo covers those files too.
 
 Jupyter itself can run on Linux or macOS, not on Windows.
+
+## Inside a long cell
+
+Your training loop has run for ten minutes and the loss has just turned into `nan`. `%unrun 30s` gives you the kernel as it was before that, in the middle of the loop, with the weights and the history of that moment. It works while the cell runs, after it has ended, and after it has killed the kernel.
+
+- While a cell runs there is a snapshot every 10 seconds. You land on the newest one that is old enough, and the answer says how far back that was.
+- The loop does not go on from there. It is stopped, and you have its variables.
+- The snapshots inside a cell stay until you run the next one. When they fill a quarter of the server's memory they are dropped, and from then on they come half as often.
+
+What it cannot do:
+
+- The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. A step can be half done, as with the stop button.
+- The clock of the machine does not go back. Code that measures how long it has been running sees a jump.
+- There is no snapshot while one long call into C code holds Python, because such a kernel could not be stopped either.
 
 ## Measurements
 

@@ -257,3 +257,7 @@ unrun/provisioner.py   how Jupyter starts and stops all of this
 spikes/                the experiments behind the decisions
 bench/                 the measurements above
 ```
+
+## Licence
+
+[MIT](LICENSE)

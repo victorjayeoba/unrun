@@ -68,6 +68,8 @@ def start_cell(page, code):
 def shown_below(cell):
     prompt = cell.locator(".jp-InputPrompt")
     playwright.expect(prompt).to_have_text(re.compile(r"\[\d+\]"), timeout=60_000)
+    # The number can come before the output does, and idle comes after both.
+    wait_until_idle(cell.page)
     return "\n".join(cell.locator(".jp-OutputArea-output").all_inner_texts()).strip()
 
 

@@ -65,3 +65,4 @@ jobs:
           vx machine list || true
           vx cluster pool || true
           sudo journalctl -u virtax-worker --no-pager -n 80 || true
+          sudo journalctl -u virtax-control --no-pager -n 200 || true

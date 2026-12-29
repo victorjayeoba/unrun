@@ -52,7 +52,8 @@ def jupyterlab(folder, command=(sys.executable, "-m", "jupyterlab")):
 def chrome():
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome")
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        size = {"width": 1280, "height": 800}
+        context = browser.new_context(viewport=size, device_scale_factor=2)
         context.set_default_timeout(60_000)
         try:
             yield context

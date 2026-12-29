@@ -1,12 +1,53 @@
+<div align="center">
+
 # unrun
 
-Undo for Jupyter notebooks. The kernel runs in a [virtax](https://github.com/boxd-sh/virtax) machine, every finished cell is a snapshot with memory, and `%unrun` goes back to before it ran.
+### Undo for Jupyter notebooks, even in the middle of a running cell.
 
-Work in progress for the virtax holiday hackathon, started on 28 December 2026.
+The kernel runs in a [virtax](https://github.com/boxd-sh/virtax) machine, and every cell leaves a snapshot of its memory and its disk.<br/>
+`%unrun` takes back the last cell. `%unrun 30s` goes back into a training loop, to before the loss turned into `nan`.
 
-## Try it
+[![live tests](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml/badge.svg?branch=main)](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml)
+[![virtax](https://img.shields.io/badge/virtax-0.1.26-2D2D2D?style=flat-square)](https://github.com/boxd-sh/virtax)
 
-You need a virtax cluster. One server is enough, and [ci/install-virtax.sh](ci/install-virtax.sh) is how our tests set one up on a fresh GitHub runner.
+<img src="docs/images/rewind.png" width="820" alt="A notebook whose loss turns into nan at step 1500. The next cell is %unrun 10s, and after it step is 984 and the loss 0.374." />
+
+<sub>The loss is <code>nan</code> from step 1500 on. <code>%unrun 10s</code> brings back the kernel as it was at step 984, inside the loop. The <a href="tests/live/test_lab.py">live test</a> took this picture.</sub>
+
+</div>
+
+## For the judges
+
+| You look at | In short | Where to check |
+| --- | --- | --- |
+| What it does with virtax | A cell ends in a point. Undo, rewind and branches start machines from points, and an idle notebook is a hibernated machine. | [What it uses of virtax](#what-it-uses-of-virtax), [unrun/vm.py](unrun/vm.py) |
+| How hard the problem is | The kernel is replaced by an earlier one of itself in the middle of a cell, and Jupyter keeps its connection. | [What was hard](#what-was-hard), [unrun/proxy.py](unrun/proxy.py) |
+| How well it is built | Every push runs nine suites on a real virtax, one of which follows this page on an empty server. Limits and bad numbers are written down. | [The runs](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml), [Tests](#tests), [Known limits](#known-limits) |
+| What is new | All of it. The first commit is from 28 December 2026, and there is no earlier code. | [The commits](https://github.com/victorjayeoba/unrun/commits/main) |
+
+Made for the virtax holiday hackathon by Victor Jayeoba.
+
+## Run it
+
+### On a fresh server
+
+An x86-64 server with Ubuntu 26.04, KVM, 62 GiB of free disk and `sudo` without a password. Take one you can spare: the script installs virtax with its kernel module, and adds an SSH key of its own to your `authorized_keys`, because virtax's installer works over SSH. That took two minutes on a GitHub runner.
+
+```bash
+sudo apt-get install -y git python3-venv
+git clone https://github.com/victorjayeoba/unrun
+cd unrun
+ci/install-virtax.sh
+source .virtax/env
+python3 -m venv .venv
+source .venv/bin/activate
+pip install . jupyterlab
+jupyter lab --no-browser
+```
+
+Open the address it prints. If the server is somewhere else, forward the port first with `ssh -L 8888:localhost:8888 you@server`.
+
+### With a cluster you have
 
 ```bash
 pip install jupyterlab git+https://github.com/victorjayeoba/unrun
@@ -14,6 +55,10 @@ export VIRTAX_API=...      # the address of the cluster's API
 export VIRTAX_API_KEY=...
 jupyter lab
 ```
+
+Jupyter can run on Linux or macOS, not on Windows. All our tests had it on the same server as virtax.
+
+### In the notebook
 
 Pick **Python 3 (unrun)** in the launcher. The first start on a cluster builds the machine every kernel starts from, which took about half a minute on a GitHub runner.
 
@@ -26,46 +71,75 @@ Pick **Python 3 (unrun)** in the launcher. The first start on a cluster builds t
 | `%switch main` | go to another branch, as you left it |
 | `%tree` | see the branches and the snapshots you can go back to |
 
-The kernel sees the disk of its machine, not the folder your notebook is in. Download data in a cell, and undo covers those files too.
+[docs/guide.md](docs/guide.md) says how each of them behaves.
 
-Jupyter itself can run on Linux or macOS, not on Windows.
+<div align="center">
+<img src="docs/images/branch.png" width="820" alt="A notebook that trains once, branches to try a high learning rate, switches back to main and tries a lower one there." />
 
-## Inside a long cell
+<sub>Two learning rates from the same trained state. Each branch only knows its own runs.</sub>
+</div>
 
-Your training loop has run for ten minutes and the loss has just turned into `nan`. `%unrun 30s` gives you the kernel as it was before that, in the middle of the loop, with the weights and the history of that moment. It works while the cell runs, after it has ended, and after it has killed the kernel.
+## How it works
 
-- While a cell runs there is a snapshot every 10 seconds. You land on the newest one that is old enough, and the answer says how far back that was.
-- The loop does not go on from there. It is stopped, and you have its variables.
-- The snapshots inside a cell stay until you run the next one. Once they take more than a quarter of the server's [room for snapshots](#memory) they are dropped, and from then on they come half as often. There are none while all snapshots together hold more than half of it.
-
-What it cannot do:
-
-- The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. A step can be half done, as with the stop button, and code that quietly saves something when it is stopped has 5 seconds for it.
-- The clock of the machine does not go back. Code that measures how long it has been running sees a jump.
-- There is no snapshot while one long call into C code holds Python, because such a kernel could not be stopped either.
-
-## Branches
-
-You have loaded the data and trained for a while, and there are two ways to go on. `%branch fast` starts a second line from this moment, `%switch main` brings back the first one as you left it, and undo works on each of them.
-
-```
-* main: start, cell 1, cell 2
-  fast, from cell 1 of main: cell 2
+```mermaid
+flowchart LR
+    lab["JupyterLab"] <--> server["Jupyter server"]
+    server <-->|"five channels,<br/>never reconnected"| proxy["unrun proxy"]
+    proxy <-->|"virtax tunnels"| now["machine<br/>with the kernel"]
+    proxy -->|"capture, create,<br/>hibernate, remove"| api["virtax API"]
+    api -.->|"after each cell and<br/>every 10 s inside one"| points[("points")]
+    points -.->|"undo, rewind, switch"| next["new machine,<br/>same kernel, earlier"]
 ```
 
-- A branch you are not on has no machine. It is its snapshots, and `%switch` starts a machine from the last one. [How long both take](#measurements) depends on how much is new: right after a cell that made 512 MiB of data they took 3.1 to 4.4 seconds in [this test run](https://github.com/victorjayeoba/unrun/actions/runs/52524578672), because they wait until all of it is stored.
-- One branch runs at a time, and a command waits for the cells before it, so "Run all" works.
-- Only the kernel changes. The cells and outputs in your notebook stay as they are.
-- Restarting the kernel forgets the branches.
+Jupyter thinks the proxy is the kernel. The proxy passes messages on, answers the `%` commands itself, and swaps the machine behind it. The kernel is a stock ipykernel, and JupyterLab needs no extension.
 
-## Memory
+This is one cell and its undo:
 
-- The room for snapshots is the server's memory and virtax's pool on its disk, whichever is fuller. virtax keeps a part of the pool free, 8 of 32 GiB on our test servers.
-- Each branch keeps its last 20 snapshots. When all snapshots on the server hold more than half of the room, unrun gives up the older ones of the branch you are on and says so under the next cell. You keep your variables, and undo starts again from there. Other branches keep what they hold.
-- After ten minutes in which nothing was asked of the kernel, its machine sleeps and its memory is free for others. The next cell wakes it. It stays awake while a widget, a thread or a process in it is computing. One that only waits, for a download say, does not count.
-- A cell that writes files, even small ones, keeps about 100 MiB of the pool. Sleep, going back and changing branches give a part of it back, and restarting the kernel all of it.
-- When there is no room left, cells go on without new snapshots, the ones you have stay, and unrun says so.
-- A cell that changes or makes much data is slower than without unrun, because the first write to each piece of memory after a snapshot costs extra. The table below has the price. We measured it on virtual machines, where it is high, and not yet on a real server.
+```mermaid
+sequenceDiagram
+    participant J as Jupyter
+    participant P as unrun proxy
+    participant V as virtax
+    participant K as kernel
+    J->>P: run cell 3
+    P->>K: cell 3
+    K-->>J: output, done
+    P->>V: capture the machine
+    V-->>P: agreed
+    P->>V: is the point's disk ready?
+    V-->>P: yes, so the snapshot is taken
+    Note over P,K: only now may cell 4 run
+    J->>P: %unrun
+    P->>V: create a machine from the point before cell 3
+    V-->>P: it runs, with the memory of that moment
+    P->>K: five new tunnels, and a question on each side
+    K-->>P: the earlier kernel answers
+    P-->>J: back to before cell 3
+    P->>V: remove the old machine and the later points
+```
+
+### What it uses of virtax
+
+| virtax | In unrun |
+| --- | --- |
+| Points | One after each cell and one every 10 seconds inside a cell. They hold memory, processors and disk, so nothing has to be picklable. |
+| Machines from a point | Undo, rewind, `%switch`, and every new kernel, which starts from a point with Python and its packages in place |
+| Copy-on-write memory | [Five more kernels](docs/spike-results.md#s2-what-a-branch-costs-in-memory) on the same array of 2 GiB cost 255 MiB together. Python objects [share far less](#measurements). |
+| Hibernate and wake | A notebook that is idle for ten minutes gives its memory back, and the next cell wakes it |
+| Tunnels | Jupyter's five channels, with no port open to the outside |
+| Labels | Everything made for a kernel inherits its label, so all of it can be found and removed, whatever stopped halfway |
+| Pool and totals | How much room snapshots take, to give some up before the pool is full |
+
+## What was hard
+
+Each of these was measured first, and the experiments are in [docs/spike-results.md](docs/spike-results.md).
+
+- **When is a snapshot taken?** `machine.capture` returns in 3 to 6 ms, before the worker has done anything. A cell started then was inside the snapshot meant to come before it, [5 times out of 5](docs/spike-results.md#s4-when-the-snapshot-is-really-taken). The point's frozen disk turns ready just as the machine goes on, so unrun waits for that: 0 of 20.
+- **Going back into a running cell.** The restored kernel wakes up in the middle of the loop, about to answer connections that no longer exist. The first thing it gets is an interrupt, before any question, so that [little of the loop runs again](docs/spike-results.md#how-long-a-rewind-into-a-cell-takes). The proxy closes the old cell in Jupyter itself. ipykernel can lose an interrupt that comes in the middle of a `print`, 19 of 62 times on a GitHub runner, so the proxy listens and repeats it.
+- **Removing a point frees nothing.** Its layer stays in the machine's memory until virtax merges layers, which it does [once there are more than eight](docs/spike-results.md#why-the-room-comes-back-late). After giving up points unrun takes as many short-lived ones as are missing for a merge, waits for it, and then takes the present again.
+- **A full pool looks like a dead kernel.** virtax holds a machine still while its snapshot waits for room, and a kernel that is silent for 15 seconds counts as dead. unrun asks for no snapshot that may not fit, and never gives up an old point before a new one is known to fit.
+- **A small cell that cost 155 MiB.** IPython writes its history to disk, so [every point got a disk layer of its own](docs/spike-results.md#s19-what-fills-the-pool), and virtax keeps those for as long as the machine is there. After 150 small cells the pool was full. The history is in memory now.
+- **The undo that changed random numbers.** Asking ipykernel whether it is there makes IPython pick a tip of the day with the user's own `random`. A seeded simulation [gave other results](docs/spike-results.md#s22-random-numbers) after an undo. The comparison with Kishu found this one.
 
 ## What comes back
 
@@ -89,6 +163,8 @@ Every answer: unrun in [this run](https://github.com/victorjayeoba/unrun/actions
 <!-- /comparison -->
 
 ## Measurements
+
+These are from GitHub's free runners, which are virtual machines themselves. virtax is made for real servers, and we have not measured it on one.
 
 <!-- numbers -->
 | | Median | Worst | Times |
@@ -118,4 +194,51 @@ virtax 0.1.26 on one server with 4 CPUs and 16 GiB, which is itself inside a vir
 
 [bench/run.py](bench/run.py) measured these, [bench/results](bench/results) has every sample, and a test fails when this table says anything else. GitHub's servers are not alike, so compare rows only where the CPU is the same: `%branch` took 0.16 seconds in [one run](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) and 0.39 in [another](https://github.com/victorjayeoba/unrun/actions/runs/52521043940).
 
-`spikes/` measures what virtax points can and cannot do for a live Python kernel. The results are in [docs/spike-results.md](docs/spike-results.md).
+## Known limits
+
+**Speed and room**
+
+- A cell that changes or makes much data is slower than without unrun, 6.4 seconds against 0.02 for rewriting 500 MiB. The first write to each piece of memory after a snapshot costs extra, and a nested machine probably makes that worse.
+- A cell that writes files keeps about 100 MiB of virtax's pool until the kernel restarts. Sleep and going back give a part of it back.
+- About 37 branches made one after the other fill a pool of 32 GiB. After that cells go on without new snapshots, the ones you have stay, and unrun says so.
+- When snapshots hold half of the server's room, the older ones of your branch go, and unrun says that too.
+- A kernel has 2 CPUs and 2 GiB of memory. That is fixed for now.
+
+**Going back**
+
+- Only the machine goes back. An email that a cell sent stays sent, a row in a database elsewhere stays there, and connections to the outside are dead after an undo.
+- There is no redo. Make a `%branch` first if you may want the present back.
+- A rewound loop runs on for 0.1 to 0.2 seconds before it stops, and one step can be half done, as with the stop button.
+- There is no snapshot while one long call into C code holds Python.
+- The machine's clock does not go back, so code that measures time sees a jump.
+- A kernel that dies in the very seconds in which its older snapshots are given up cannot be brought back.
+
+**In general**
+
+- The kernel sees the disk of its machine, not the folder your notebook is in. Download data in a cell, and undo covers those files too.
+- One branch runs at a time. Branches cannot be deleted, and restarting the kernel forgets them.
+- It has run on clusters of one server only. While virtax's control node is away, cells wait. After about 15 seconds the kernel counts as dead, and `%unrun` brings it back once virtax is there again.
+
+## Tests
+
+- **On real virtax:** 40 tests in eight suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, kill kernels, restart virtax's control plane, fill the pool, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
+- **This page:** [one more suite](tests/live/test_readme.py) runs the commands under "On a fresh server" as they are written here, on a runner without virtax, and then undoes a cell in JupyterLab.
+- **Without virtax:** 224 tests with real ipykernels and a stand-in for virtax. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
+
+```bash
+uv sync
+uv run pytest -n 3
+```
+
+## Find your way
+
+```
+unrun/proxy.py         stands between Jupyter and the kernel, and does the work
+unrun/vm.py            all calls to virtax
+unrun/tree.py          the points and branches, and which ones to keep
+unrun/magics.py        the % commands
+unrun/wire.py          Jupyter's messages, signed
+unrun/provisioner.py   how Jupyter starts and stops all of this
+spikes/                the experiments behind the decisions
+bench/                 the measurements above
+```

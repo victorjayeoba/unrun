@@ -14,11 +14,6 @@ runs:
         ls -l /dev/kvm
         lscpu | grep -E 'Model name|^CPU\(s\)|Hypervisor'
         free -h
-        # The pool, the put-away file and the 20 GiB virtax keeps free.
-        [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 62 ]
-        # Docker drops forwarded packets, which would leave the machines without internet.
-        sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
-        sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
     - name: Install virtax
       shell: bash
       env:

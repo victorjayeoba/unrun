@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# Installs single-node virtax on this host, over SSH to itself, and writes .virtax/env.
+# Installs virtax on this server alone, over SSH to itself, and writes .virtax/env.
 set -euo pipefail
 
 export VIRTAX_VERSION=0.1.26
 pool=${VIRTAX_POOL:-32GiB}
 away=${VIRTAX_PUT_AWAY:-8GiB}
+
+# The pool, the put-away file and the 20 GiB virtax keeps free.
+if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 62 ]; then
+  echo "virtax needs 62 GiB of free disk here" >&2
+  exit 1
+fi
+if sudo iptables -nL DOCKER-USER > /dev/null 2>&1; then
+  # Docker drops forwarded packets, which would leave the machines without internet.
+  sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+  sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+fi
 
 mkdir -p .virtax && cd .virtax
 

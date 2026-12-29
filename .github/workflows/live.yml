@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [branch, control, lab, midcell, room, sleep, undo, vm]
+        tests: [branch, control, lab, midcell, readme, room, sleep, undo, vm]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun
@@ -36,10 +36,12 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q -e . --group dev --group lab
           google-chrome --version
-      - uses: ./.github/actions/virtax
+      # The README installs virtax itself.
+      - if: matrix.tests != 'readme'
+        uses: ./.github/actions/virtax
       - name: Test
         run: |
-          source .virtax/env
+          [ ${{ matrix.tests }} = readme ] || source .virtax/env
           .venv/bin/pytest -v -rP tests/live/test_${{ matrix.tests }}.py --durations=0
       - uses: actions/upload-artifact@v4
         if: always()

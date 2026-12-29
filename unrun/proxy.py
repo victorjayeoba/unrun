@@ -1,11 +1,12 @@
 import asyncio
 import concurrent.futures
 import logging
+import math
 import time
 import uuid
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import zmq
 import zmq.asyncio
@@ -37,6 +38,14 @@ START_LIMIT = 60
 LAST_WORD = 5
 # Seconds the end waits for what virtax is making. Jupyter ends the proxy after 2.5.
 MAKE_LIMIT = 2
+# Seconds a cell that a point caught in the middle may take to stop.
+STOP_LIMIT = 10
+# Seconds within which a kernel that lives answers.
+ANSWER_LIMIT = 2
+# Share of a worker's memory that the points inside a cell may take.
+MID_SHARE = 0.25
+# Seconds more than it was asked to that %unrun may take back, or as much again.
+MORE = 60
 
 LAB_SOCKETS = {
     "shell": zmq.ROUTER,
@@ -54,6 +63,9 @@ KERNEL_SOCKETS = {
 }
 
 
+Waiting = deque[tuple[wire.Msg, list[bytes]]]
+
+
 class _ShutDown(Exception):
     """Jupyter asked for it."""
 
@@ -65,10 +77,16 @@ class Cell:
     request: wire.Msg
     replied: bool = False
     idle: bool = False
-    failed: bool = False
     over: bool = False
+    # The cells that will not run because this one failed.
+    skipped: Waiting = field(default_factory=deque)
     # Ended by the proxy, so the kernel is not in the state after it.
     cut_off: bool = False
+    # When the next point inside it is due, by the event loop's clock, how many seconds
+    # lie between two, and what the pool held before the first.
+    due: float | None = None
+    every: float = 0.0
+    pool_before: float | None = None
 
     @property
     def id(self) -> str:
@@ -93,9 +111,11 @@ class Proxy:
         kernel: str,
         branch: str = "main",
         dead_after: float = 15.0,
+        mid_cell_every: float = 10.0,
     ):
         self.listen = listen
         self.dead_after = dead_after
+        self.mid_cell_every = mid_cell_every
         self._machines = machines
         self._tree = tree
         self._key = key
@@ -104,8 +124,11 @@ class Proxy:
         self._session = uuid.uuid4().hex
         # The last cell the kernel was given, and the last one it got to the end of.
         self._last_cell = self._done_cell = 0
+        self._began: dict[int, float] = {}
+        # The moment that a kernel between two cells is still in.
+        self._moment = 0.0
         self._running: Cell | None = None
-        self._waiting: deque[tuple[wire.Msg, list[bytes]]] = deque()
+        self._waiting: Waiting = deque()
         self._settling: dict[str, asyncio.Task] = {}
         self._making: set[Future] = set()
         self._warning = ""
@@ -113,6 +136,7 @@ class Proxy:
     async def run(self) -> None:
         self._news = asyncio.Event()
         self._connected = asyncio.Event()
+        self._answered = asyncio.Event()
         self._context = zmq.asyncio.Context()
         self._makers = ThreadPoolExecutor()
         try:
@@ -180,7 +204,8 @@ class Proxy:
                 await self._forward("shell", frames)
 
     async def _work(self) -> None:
-        await self._take_point()
+        self._moment = time.time()
+        await self._take_point("cell")
         while True:
             while not self._waiting:
                 await self._hear_news()
@@ -194,53 +219,117 @@ class Proxy:
         if self._warning:
             text, self._warning = self._warning, ""
             await self._publish(request, "stream", {"name": "stderr", "text": text})
-        cell = self._running = Cell(request)
+        cell = Cell(request)
         if cell.numbered:
+            await self._make_room()
             # The kernel says so too, but an undo may come before that.
             self._last_cell = self._done_cell + 1
+            self._began[self._last_cell] = time.time()
+            cell.every = self.mid_cell_every
+            cell.due = asyncio.get_running_loop().time() + cell.every
+        self._running = cell
         await self._kernel["shell"].send_multipart(frames)
         while not cell.over:
-            await self._hear_news()
+            try:
+                async with asyncio.timeout_at(cell.due):
+                    await self._hear_news()
+            except TimeoutError:
+                await self._look_inside(cell)
             # A command acts on the running cell, unless other cells came before it.
             while not cell.over and self._waiting and _is_ours(self._waiting[0][0]):
                 await self._obey(self._waiting.popleft()[0])
         self._running = None
-        if cell.failed:
-            await self._skip_waiting(after=request)
+        await self._skip(cell.skipped)
         if cell.numbered and not cell.cut_off:
-            self._done_cell = self._last_cell
-            await self._take_point()
+            self._done_cell, self._moment = self._last_cell, time.time()
+            if self._waiting and not _is_ours(self._waiting[0][0]):
+                await self._drop_mid_points()
+            await self._take_point("cell")
 
     async def _hear_news(self) -> None:
         await self._news.wait()
         self._news.clear()
 
-    async def _skip_waiting(self, after: wire.Msg) -> None:
-        """Ends the cells sent after one that failed, as a kernel does."""
-        if not after.content.get("stop_on_error", True):
-            return
-        waiting, self._waiting = self._waiting, deque()
-        for request, _ in waiting:
+    def _give_up_waiting(self, failed: wire.Msg) -> Waiting:
+        """The cells sent before that one failed, which a kernel would not run. To be
+        called before Jupyter hears of the failure, for what it then sends does run."""
+        if not failed.content.get("stop_on_error", True):
+            return deque()
+        given_up, self._waiting = self._waiting, deque()
+        return given_up
+
+    async def _skip(self, cells: Waiting) -> None:
+        for request, _ in cells:
             await self._publish(request, "status", {"execution_state": "busy"})
             await self._finish(request, {"status": "aborted"})
 
     async def _end(self, cell: Cell, ename: str, evalue: str) -> None:
         """Ends a cell that its kernel will not end."""
         cell.over = cell.cut_off = True
+        self._moment = time.time()
         await self._fail(cell.request, ename, evalue)
         self._news.set()
 
     # Points
 
-    async def _take_point(self) -> None:
-        cell, at = self._done_cell, time.time()
-        name = f"{self._name}-{self._branch}-c{cell}"
+    async def _look_inside(self, cell: Cell) -> None:
+        """Takes a point inside the running cell, or drops them all when they take too
+        much room. Then they come half as often, so they reach back twice as far."""
+        clock = asyncio.get_running_loop().time
+        cell.due = clock() + cell.every
+        # A kernel that does not answer now would not do so after an undo either.
+        if self._settling or not await self._answers():
+            return
+        try:
+            used = await self._vm(self._machines.pool_used)
+        except VmError as error:
+            self._warn("inside", self._last_cell, error)
+            return
+        if cell.pool_before is None:
+            cell.pool_before = used
+        if used - cell.pool_before > MID_SHARE:
+            await self._drop_mid_points()
+            cell.due, cell.every = clock() + self.mid_cell_every, cell.every * 2
+            cell.pool_before = None
+        else:
+            await self._take_point("mid")
+
+    async def _drop_mid_points(self) -> None:
+        dropped = self._tree.drop_mids(self._branch)
+        remove = self._machines.remove_point
+        await asyncio.gather(*(self._tidy(remove, point.id) for point in dropped))
+
+    async def _make_room(self) -> None:
+        """Drops the points inside the last cell. The point after it is taken again,
+        because their room stays in use for as long as an older one is on top."""
+        kinds = {point.kind for point in self._tree.points(self._branch)}
+        if "mid" not in kinds or not await self._answers():
+            return
+        if self._settling:
+            await asyncio.wait(self._settling.values())
+        await self._drop_mid_points()
+        last = self._tree.points(self._branch)[-1]
+        if last.cell == self._done_cell:
+            self._tree.remove(last.id)
+            await self._tidy(self._machines.remove_point, last.id)
+        await self._take_point("cell")
+
+    def _warn(self, where: str, cell: int, error: VmError) -> None:
+        self._warning = f"unrun missed a point {where} cell {cell}: {error}\n"
+
+    async def _take_point(self, kind: str) -> None:
+        if kind == "mid":
+            cell, at = self._last_cell, time.time()
+            name = f"{self._name}-{self._branch}-c{cell}-mid"
+        else:
+            cell, at = self._done_cell, self._moment
+            name = f"{self._name}-{self._branch}-c{cell}"
         try:
             point = await self._make(self._machines.capture, self._machine, name)
         except VmError as error:
-            self._warning = f"unrun has no point after cell {cell}: {error}\n"
+            self._warn("inside" if kind == "mid" else "after", cell, error)
             return
-        self._tree.add(Point(point, self._branch, "cell", cell, at))
+        self._tree.add(Point(point, self._branch, kind, cell, at))
         self._settling[point] = self._tasks.create_task(self._settle(point))
         for old in self._tree.to_remove(at):
             self._tree.remove(old.id)
@@ -257,31 +346,54 @@ class Proxy:
 
     async def _undo(self, command: magics.Command) -> str:
         if command.seconds is not None:
-            age = command.seconds
-            point = self._tree.older_than(self._branch, age, time.time())
-            missing = f"no point that is {age:g} s old"
-            done = f"back to after cell {point.cell}" if point else ""
+            point, where = self._point_of_age(command.seconds)
         else:
             cell = command.cell or self._last_cell
             point = self._tree.before_cell(self._branch, cell)
-            missing = f"no point before cell {cell}" if cell else "nothing to undo"
-            done = f"back to before cell {cell}"
-        if not point:
-            raise ValueError(missing)
+            if not point:
+                missing = f"no point before cell {cell}" if cell else "nothing to undo"
+                raise ValueError(missing)
+            where = f"back to before cell {cell}"
         if point.id in self._settling:
             await asyncio.wait([self._settling[point.id]])
             if point not in self._tree.points(self._branch):
                 raise VmError("virtax could not keep that point")
-        await self._go_to(point)
-        return done
+        await self._go_to(point, where)
+        return where
 
-    async def _go_to(self, point: Point) -> None:
+    def _point_of_age(self, age: float) -> tuple[Point, str]:
+        """The newest point at least that old. Time between cells does not count, for
+        nothing changes in it."""
+        running = self._running and self._running.numbered and not self._running.over
+        now = time.time() if running else self._moment
+        point = self._tree.older_than(self._branch, age, now)
+        if not point:
+            raise ValueError(f"no point that is {age:g} s old")
+        back, after = now - point.at, point.cell + 1
+        inside = point.kind == "mid"
+        # Going to a point also takes back what ran between it and the moment asked for.
+        extra = back - age
+        if not inside:
+            ran = after <= self._last_cell
+            extra = now - age - self._began[after] if ran else 0
+        if extra > max(age, MORE):
+            if inside:
+                hint = f"%unrun {math.ceil(back)}s goes there"
+            else:
+                hint = f"%unrun {after} goes back to before it"
+                hint = f"cell {after} was running at that time, and {hint}"
+            raise ValueError(f"the next point is {back - age:.0f} s older. {hint}")
+        if inside:
+            return point, f"back to {back:.0f} s earlier, inside cell {point.cell}"
+        return point, f"back to before cell {after}"
+
+    async def _go_to(self, point: Point, where: str) -> None:
         """Replaces the machine by a new one that carries on from the point."""
         self._connected.clear()
         try:
             machine = await self._start_from(point)
             try:
-                kernel, tasks = await self._connect(machine)
+                kernel, tasks = await self._connect(machine, point.kind == "mid")
             except VmError:
                 self._tasks.create_task(self._tidy(self._machines.remove, machine))
                 raise
@@ -292,12 +404,15 @@ class Proxy:
             self._connected.set()
         if cell := self._running:
             if not cell.over:
-                await self._end(cell, "Rewound", "%unrun took this cell back")
-            cell.cut_off, cell.failed = True, False
+                await self._end(cell, "Rewound", f"%unrun went {where}")
+            cell.cut_off = True
         self._last_cell = self._done_cell = point.cell
+        self._moment = point.at
         dropped = self._tree.drop_after(self._branch, point.id)
         self._tree.set_branch(self._branch, machine)
         self._tasks.create_task(self._clear_away(left, dropped))
+        if point.kind == "mid":
+            await self._take_point("cell")
 
     async def _start_from(self, point: Point) -> str:
         name = f"{self._name}-{self._branch}"
@@ -356,8 +471,9 @@ class Proxy:
                 case name:
                     raise ValueError(f"%{name} does not work yet")
         except (ValueError, VmError) as error:
+            given_up = self._give_up_waiting(request)
             await self._fail(request, "UnrunError", str(error))
-            await self._skip_waiting(after=request)
+            await self._skip(given_up)
             return
         await self._publish(request, "stream", {"name": "stdout", "text": f"{text}\n"})
         ok = {"status": "ok", "execution_count": self._last_cell}
@@ -394,7 +510,9 @@ class Proxy:
                 socket.router_handover = 1
         return sockets
 
-    async def _connect(self, machine: str) -> tuple[dict, list[asyncio.Task]]:
+    async def _connect(
+        self, machine: str, in_cell: bool = False
+    ) -> tuple[dict, list[asyncio.Task]]:
         endpoints = await self._vm(self._machines.connect, machine)
         kernel = self._sockets(KERNEL_SOCKETS)
         # The kernel asks for input on stdin under the identity it got the cell from.
@@ -406,12 +524,21 @@ class Proxy:
         kernel["hb"].req_relaxed = kernel["hb"].req_correlate = 1
         for channel, socket in kernel.items():
             socket.connect(endpoints[channel])
+        failure = "the kernel does not answer"
         try:
             async with asyncio.timeout(30):
-                await self._greet(kernel)
+                # Control answers in the middle of a cell too.
+                await self._greet(kernel, "control")
+            if in_cell:
+                failure = "the cell that was running then does not stop"
+                await self._ask(kernel, "control", "interrupt_request")
+                async with asyncio.timeout(STOP_LIMIT):
+                    # Shell answers once the cell is over, and all it said is by then
+                    # behind us.
+                    await self._greet(kernel, "shell")
         except TimeoutError:
             _close(kernel)
-            raise VmError("the kernel does not answer") from None
+            raise VmError(failure) from None
         tasks = [
             self._tasks.create_task(relay)
             for relay in (
@@ -429,24 +556,35 @@ class Proxy:
             task.cancel()
         _close(self._kernel)
 
-    async def _greet(self, kernel: dict) -> None:
+    async def _greet(self, kernel: dict, channel: str) -> None:
         """Asks until an answer comes on iopub, so that no output is missed later."""
-        me = {"session": self._session, "username": "unrun", "version": "5.3"}
-        hello = wire.Msg([], me, {}, {}, {})
+        asked = set()
         while True:
-            # On control, which answers in the middle of a cell too.
-            request = wire.reply(hello, "kernel_info_request", {})
-            await kernel["control"].send_multipart(wire.serialize(request, self._key))
+            asked.add(await self._ask(kernel, channel, "kernel_info_request"))
             try:
                 async with asyncio.timeout(0.5):
-                    while not self._is_own(await kernel["iopub"].recv_multipart()):
-                        pass
-                    return
+                    while True:
+                        msg = wire.parse(await kernel["iopub"].recv_multipart())
+                        if msg.parent_header.get("msg_id") in asked:
+                            return
             except TimeoutError:
                 pass
 
-    def _is_own(self, frames: list[bytes]) -> bool:
-        return wire.parse(frames).parent_header.get("session") == self._session
+    async def _ask(self, kernel: dict, channel: str, msg_type: str) -> str:
+        me = {"session": self._session, "username": "unrun", "version": "5.3"}
+        request = wire.reply(wire.Msg([], me, {}, {}, {}), msg_type, {})
+        await kernel[channel].send_multipart(wire.serialize(request, self._key))
+        return request.header["msg_id"]
+
+    async def _answers(self) -> bool:
+        self._answered.clear()
+        await self._ask(self._kernel, "control", "kernel_info_request")
+        try:
+            async with asyncio.timeout(ANSWER_LIMIT):
+                await self._answered.wait()
+        except TimeoutError:
+            return False
+        return True
 
     async def _to_kernel(self, channel: str) -> None:
         while True:
@@ -475,11 +613,12 @@ class Proxy:
             frames = await kernel[channel].recv_multipart()
             msg = wire.parse(frames)
             if msg.parent_header.get("session") == self._session:
+                self._answered.set()
                 continue
-            await self._lab[channel].send_multipart(frames)
             cell = self._running
             if cell and msg.parent_header.get("msg_id") == cell.id:
                 self._follow(cell, msg)
+            await self._lab[channel].send_multipart(frames)
 
     def _follow(self, cell: Cell, msg: wire.Msg) -> None:
         match msg.header["msg_type"]:
@@ -487,7 +626,8 @@ class Proxy:
                 self._last_cell = msg.content["execution_count"]
             case "execute_reply":
                 cell.replied = True
-                cell.failed = msg.content["status"] == "error"
+                if msg.content["status"] == "error":
+                    cell.skipped = self._give_up_waiting(cell.request)
             case "status" if msg.content["execution_state"] == "idle":
                 cell.idle = True
             case _:
@@ -518,8 +658,11 @@ class Proxy:
                 await asyncio.sleep(pause)
             elif time.monotonic() - heard > self.dead_after:
                 if (cell := self._running) and not cell.over:
-                    cell.failed = True
+                    cell.skipped = self._give_up_waiting(cell.request)
                     evalue = "the kernel died. %unrun goes back to before this cell"
+                    points = self._tree.points(self._branch)
+                    if any(point.kind == "mid" for point in points):
+                        evalue += ", and %unrun 10s to shortly before it died"
                     await self._end(cell, "KernelDied", evalue)
 
 

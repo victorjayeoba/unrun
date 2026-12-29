@@ -1,7 +1,5 @@
-import time
-
 import pytest
-from helpers import connect_client, reply_for, run, start
+from helpers import connect_client, run
 
 from unrun.vm import VmError
 
@@ -28,13 +26,14 @@ def test_a_point_outlives_its_machine(machines):
     assert run(connect_client(machines.connect(fork), key="k"), "x + 1") == "42"
 
 
-def test_interrupt_stops_a_running_cell(machines):
-    machine = machines.create_kernel("t-int", key="k")
+def test_a_point_shows_in_what_the_pool_holds(machines):
+    machine = machines.create_kernel("t-pool", key="k")
     client = connect_client(machines.connect(machine), key="k")
-    cell = start(client, "import time; time.sleep(300)")
-    time.sleep(2)
-    machines.interrupt(machine)
-    assert reply_for(client, cell, timeout=10)["ename"] == "KeyboardInterrupt"
+    run(client, "import os; pad = os.urandom(2**29)")
+    before = machines.pool_used()
+    machines.settle(machines.capture(machine, "t-pool-p"))
+    memory = machines._client.cluster.totals().memory
+    assert 2**29 <= (machines.pool_used() - before) * memory < 2**31
 
 
 def test_a_sleeping_machine_wakes_with_its_memory(machines):

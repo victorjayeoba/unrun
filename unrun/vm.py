@@ -37,7 +37,7 @@ class Machines(Protocol):
     def settle(self, point: str) -> None: ...
     def start_from(self, point: str, name: str) -> str: ...
     def connect(self, machine: str) -> Endpoints: ...
-    def interrupt(self, machine: str) -> None: ...
+    def pool_used(self) -> float: ...
     def hibernate(self, machine: str) -> None: ...
     def wake(self, machine: str) -> None: ...
     def remove(self, machine: str) -> None: ...
@@ -153,8 +153,10 @@ class VirtaxMachines:
         return listening.result(30)
 
     @_vm_errors()
-    def interrupt(self, machine: str) -> None:
-        self._sh(machine, "kill -INT $(cat /run/unrun/pid)")
+    def pool_used(self) -> float:
+        """What is kept in the pool, as a share of the memory of one worker."""
+        totals = self._client.cluster.totals()
+        return totals.pool_used * totals.workers / totals.memory
 
     @_vm_errors()
     def hibernate(self, machine: str) -> None:
@@ -215,12 +217,9 @@ class VirtaxMachines:
         self._client.fs.write(
             machine, "/run/unrun/connection.json", json.dumps(connection).encode()
         )
-        launch = (
-            "echo $$ > /run/unrun/pid; "
-            "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
-        )
+        launch = "python -m ipykernel_launcher -f /run/unrun/connection.json"
         self._client.inside.exec(
-            machine, ["sh", "-c", launch], keep=True, as_="kernel"
+            machine, launch.split(), keep=True, as_="kernel"
         ).close()
         listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
         self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)

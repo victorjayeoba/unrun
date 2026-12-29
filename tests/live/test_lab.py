@@ -12,6 +12,16 @@ from helpers import wait_until_listening
 playwright = pytest.importorskip("playwright.sync_api")
 
 PICTURE = Path("results/jupyterlab.png")
+REWIND_PICTURE = Path("results/rewind.png")
+TRAINING = """\
+import time
+loss, step = 1.0, 0
+while True:
+    step += 1
+    loss = loss * 0.999 if step < 1500 else float("nan")
+    if step % 100 == 0:
+        print(step, round(loss, 3), end="   ")
+    time.sleep(0.01)"""
 
 
 @contextmanager
@@ -45,17 +55,32 @@ def chrome():
             browser.close()
 
 
-def run_cell(page, code):
-    """Runs code in the notebook's last cell, and returns what shows below it."""
+def start_cell(page, code):
+    """Runs code in the notebook's last cell, and returns the cell."""
     cell = page.locator(".jp-Notebook .jp-CodeCell").last
     cell.locator(".cm-content").click()
     page.keyboard.insert_text(code)
     number = page.locator(".jp-Notebook .jp-CodeCell").count() - 1
     page.keyboard.press("Shift+Enter")
-    cell = page.locator(".jp-Notebook .jp-CodeCell").nth(number)
+    return page.locator(".jp-Notebook .jp-CodeCell").nth(number)
+
+
+def shown_below(cell):
     prompt = cell.locator(".jp-InputPrompt")
     playwright.expect(prompt).to_have_text(re.compile(r"\[\d+\]"), timeout=60_000)
     return "\n".join(cell.locator(".jp-OutputArea-output").all_inner_texts()).strip()
+
+
+def run_cell(page, code):
+    return shown_below(start_cell(page, code))
+
+
+def open_notebook(context, url):
+    page = context.new_page()
+    page.goto(url(""))
+    page.locator('.jp-LauncherCard[data-category="Notebook"][title*="unrun"]').click()
+    wait_until_idle(page)
+    return page
 
 
 def wait_until_idle(page):
@@ -64,10 +89,7 @@ def wait_until_idle(page):
 
 
 def use_unrun(context, url, picture):
-    page = context.new_page()
-    page.goto(url(""))
-    page.locator('.jp-LauncherCard[data-category="Notebook"][title*="unrun"]').click()
-    wait_until_idle(page)
+    page = open_notebook(context, url)
     said = [run_cell(page, code) for code in ("x = 1", "x = 2", "x = 3", "%unrun")]
     said.append(run_cell(page, "x"))
     page.screenshot(path=picture)
@@ -85,3 +107,19 @@ def test_undo_in_jupyterlab(leaves_nothing, tmp_path):
     with jupyterlab(tmp_path) as url, chrome() as context:
         said = use_unrun(context, url, PICTURE)
     assert said[3:] == ["back to before cell 3", "2", "2", "back to before cell 4"]
+
+
+def test_rewind_in_jupyterlab(leaves_nothing, tmp_path):
+    with jupyterlab(tmp_path) as url, chrome() as context:
+        page = open_notebook(context, url)
+        cell = start_cell(page, TRAINING)
+        page.wait_for_timeout(23_000)
+        said = run_cell(page, "%unrun 10s")
+        cell_says = shown_below(cell)
+        state = run_cell(page, "step, round(loss, 3)")
+        page.screenshot(path=REWIND_PICTURE)
+    assert re.fullmatch(r"back to \d+ s earlier, inside cell 1", said)
+    assert "nan" in cell_says and "Rewound: %unrun went back" in cell_says
+    assert "KeyboardInterrupt" not in cell_says
+    step, loss = re.fullmatch(r"\((\d+), (0\.\d+)\)", state).groups()
+    assert 500 < int(step) < 1500

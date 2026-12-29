@@ -7,7 +7,8 @@ import sys
 import time
 from contextlib import suppress
 
-from helpers import wait_until_listening
+from helpers import start, wait_until_listening
+from jupyter_client import BlockingKernelClient
 from jupyter_client.connect import write_connection_file
 
 from unrun.vm import PORTS, VmError
@@ -24,6 +25,9 @@ class FakeMachines:
         self.settle_delay = 0.0
         self.start_delay = 0.0
         self.fail_next = set()
+        # What a kernel that `start_from` starts is in the middle of.
+        self.goes_on = ""
+        self.used = 0.0
         self._folder = folder
         self._folder.mkdir(exist_ok=True)
         self._processes = {}
@@ -66,7 +70,19 @@ class FakeMachines:
     def start_from(self, point, name):
         self._called("start_from", point, name)
         time.sleep(self.start_delay)
-        return self._launch(name)
+        machine = self._launch(name)
+        if self.goes_on:
+            client = BlockingKernelClient()
+            client.load_connection_file(str(self._folder / f"{machine}.json"))
+            client.start_channels()
+            start(client, self.goes_on)
+            while client.get_iopub_msg(timeout=20)["msg_type"] != "execute_input":
+                pass
+        return machine
+
+    def pool_used(self):
+        self._called("pool_used")
+        return self.used
 
     def connect(self, machine):
         self._called("connect", machine)

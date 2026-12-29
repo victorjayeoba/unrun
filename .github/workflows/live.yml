@@ -24,6 +24,10 @@ jobs:
   virtax:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [lab, midcell, undo, vm]
     steps:
       - uses: actions/checkout@v4
       - name: Host
@@ -48,11 +52,11 @@ jobs:
       - name: Test
         run: |
           source .virtax/env
-          .venv/bin/pytest -v -rP tests/live --durations=0
+          .venv/bin/pytest -v -rP tests/live/test_${{ matrix.tests }}.py --durations=0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results
+          name: results-${{ matrix.tests }}
           path: results/
       - name: What virtax logged
         if: failure()

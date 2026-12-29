@@ -1,0 +1,230 @@
+import re
+import time
+
+import pytest
+from helpers import connect_client, reply_for, run, start
+from test_proxy import SLEEP, eventually, outputs
+
+from unrun import proxy as proxy_module
+
+COUNT = "import time\nwhile True:\n    print('from the past'); time.sleep(0.01)"
+STUBBORN = """
+import time
+while True:
+    try:
+        time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+"""
+
+
+@pytest.fixture(autouse=True)
+def often(proxy):
+    proxy.mid_cell_every = 0.2
+
+
+def captures(fake):
+    return [args[-1] for name, *args in fake.calls if name == "capture"]
+
+
+def inside(tree):
+    return [p for p in tree.points("main") if p.kind == "mid"]
+
+
+def removed(fake):
+    return [args[0] for name, *args in fake.calls if name == "remove_point"]
+
+
+def went_back_to(fake):
+    return [args[0] for name, *args in fake.calls if name == "start_from"]
+
+
+def test_points_are_taken_inside_a_long_cell(client, fake):
+    run(client, "import time; time.sleep(1.5)")
+    assert captures(fake)[:4] == ["k-main-c0", *["k-main-c1-mid"] * 3]
+    assert re.fullmatch(r"main: start, \d inside cell 1, cell 1", run(client, "%tree"))
+
+
+def test_silent_code_gets_no_points_inside(client, fake):
+    run(client, "import time; time.sleep(1)", silent=True)
+    run(client, "a = 1")
+    eventually(lambda: captures(fake) == ["k-main-c0", "k-main-c1"])
+
+
+def test_unrun_goes_back_inside_the_running_cell(client, fake, tree):
+    fake.goes_on = COUNT
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 5)
+    undo = start(client, "%unrun 0.5s")
+    asked = time.time()
+    msgs = outputs(client, undo)
+    said = msgs[1]["content"]["text"]
+    assert re.fullmatch(r"back to \d s earlier, inside cell 1\n", said)
+    point = inside(tree)[-1]
+    assert went_back_to(fake) == [point.id]
+    assert 0.5 <= asked - point.at < 2
+    ended = reply_for(client, cell)
+    assert ended["ename"] == "Rewound" and "inside cell 1" in ended["evalue"]
+    assert reply_for(client, undo)["status"] == "ok"
+    assert run(client, "1 + 1") == "2"
+
+
+def test_what_the_old_cell_still_says_is_not_shown(client, proxy, fake, tree):
+    fake.goes_on = COUNT
+    onlooker = connect_client(proxy.listen, key="k")
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    start(client, "%unrun 0.1s")
+    last = start(client, "'the end'")
+    said = []
+    while not said or said[-1]["msg_type"] != "execute_result":
+        said.append(onlooker.get_iopub_msg(timeout=10))
+    onlooker.stop_channels()
+    assert said[-1]["parent_header"]["msg_id"] == last
+    assert "from the past" not in str(said)
+    assert "KeyboardInterrupt" not in str(said)
+
+
+def test_a_cell_that_does_not_stop_leaves_the_kernel_as_it_was(
+    client, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "STOP_LIMIT", 1)
+    fake.goes_on = STUBBORN
+    cell = start(client, "a = 1; import time; time.sleep(300)")
+    eventually(lambda: len(inside(tree)) >= 3)
+    assert "does not stop" in run(client, "%unrun 0.1s")
+    eventually(lambda: fake.machines() == ["m1"])
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
+    assert run(client, "a") == "1"
+
+
+def test_time_stands_still_between_cells(client, fake, tree):
+    run(client, "import time; time.sleep(1)")
+    time.sleep(1)
+    assert "inside cell 1" in run(client, "%unrun 0.3s")
+    first = inside(tree)[-1]
+    assert "inside cell 1" in run(client, "%unrun 0.3s")
+    assert inside(tree)[-1].at <= first.at - 0.3
+
+
+def test_unrun_after_going_back_inside_a_cell_takes_all_of_it_back(client, tree):
+    run(client, "a = 1")
+    run(client, "import time; time.sleep(1)")
+    assert "inside cell 2" in run(client, "%unrun 0.3s")
+    assert run(client, "%tree").endswith("inside cell 2, cell 2")
+    assert run(client, "%unrun") == "back to before cell 2"
+
+
+def test_the_next_cell_gives_their_room_back(client, fake, tree):
+    run(client, "import time; time.sleep(1)")
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
+    old = tree.points("main")[1:]
+    time.sleep(0.5)
+    run(client, "b = 2")
+    assert sorted(removed(fake)) == sorted(p.id for p in old)
+    after = tree.points("main")[1]
+    assert (after.kind, after.cell, after.at) == ("cell", 1, old[-1].at)
+    assert run(client, "%tree") == "main: start, cell 1, cell 2"
+
+
+def test_cells_sent_at_once_need_no_second_point(client, fake):
+    start(client, "import time; time.sleep(1)")
+    run(client, "b = 2")
+    assert run(client, "%tree") == "main: start, cell 1, cell 2"
+    assert captures(fake).count("k-main-c1") == 1
+
+
+def test_a_command_that_comes_as_the_cell_ends_still_finds_them(client, fake, tree):
+    start(client, "import time; time.sleep(1)")
+    eventually(lambda: len(inside(tree)) == 2)
+    fake.capture_delay = 1.5
+    time.sleep(0.3)
+    assert "inside cell 1" in run(client, "%unrun 0.3s")
+
+
+def test_a_cell_sent_after_a_failure_runs(client, fake, tree):
+    failed = start(client, "import time; time.sleep(1); 1 / 0")
+    before = start(client, "a = 'not run'")
+    eventually(lambda: len(inside(tree)) == 2)
+    fake.capture_delay = 1.5
+    assert reply_for(client, failed)["ename"] == "ZeroDivisionError"
+    after = start(client, "a = 'run'")
+    assert reply_for(client, before)["status"] == "aborted"
+    assert reply_for(client, after)["status"] == "ok"
+    assert run(client, "a") == "'run'"
+
+
+def test_they_all_go_when_they_take_too_much_room(client, fake, tree):
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    before = {p.id for p in inside(tree)}
+    fake.used = 0.3
+    eventually(lambda: set(removed(fake)) >= before)
+    # What is in use now is where the next count starts, so they are taken again.
+    eventually(lambda: len(inside(tree)) >= 2)
+    first, second = inside(tree)[:2]
+    assert second.at - first.at >= 0.35
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    reply_for(client, cell)
+
+
+def test_unrun_does_not_lose_much_more_than_it_was_asked_to(
+    client, proxy, fake, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "MORE", 0.3)
+    proxy.mid_cell_every = 100
+    start(client, SLEEP)
+    time.sleep(2)
+    said = run(client, "%unrun 0.5s")
+    assert "%unrun 1 " in said and "before it" in said
+    assert went_back_to(fake) == []
+
+
+def test_unrun_says_how_far_back_the_next_point_is(client, fake, tree, monkeypatch):
+    monkeypatch.setattr(proxy_module, "MORE", 0.3)
+    fake.settle_delay = 2
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) == 1)
+    time.sleep(1.5)
+    said = run(client, "%unrun 0.5s")
+    assert re.search(r"%unrun [23]s goes there", said)
+    assert went_back_to(fake) == []
+
+
+def test_a_dead_kernel_gets_no_points_and_can_go_back_inside(
+    client, proxy, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "ANSWER_LIMIT", 0.3)
+    proxy.dead_after = 1.5
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 2)
+    fake.kill_kernel()
+    died = time.time()
+    reply = reply_for(client, cell)
+    assert reply["ename"] == "KernelDied" and "%unrun 10s" in reply["evalue"]
+    assert max(p.at for p in inside(tree)) < died + 0.1
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    assert run(client, "1 + 1") == "2"
+
+
+def test_a_kernel_that_died_after_a_long_cell_keeps_its_points(
+    client, proxy, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "ANSWER_LIMIT", 0.3)
+    proxy.dead_after = 1.0
+    run(client, "import time; time.sleep(1)")
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
+    points = tree.points("main")
+    fake.kill_kernel()
+    assert "KernelDied" in run(client, "a = 1")
+    assert tree.points("main") == points
+    assert removed(fake) == []
+
+
+def test_a_failed_point_inside_a_cell_is_said_later(client, fake, tree):
+    cell = start(client, "import time; time.sleep(1)")
+    eventually(lambda: inside(tree))
+    fake.fail_next.add("pool_used")
+    assert reply_for(client, cell)["status"] == "ok"
+    assert "inside cell 1: pool_used failed" in run(client, "a = 1")

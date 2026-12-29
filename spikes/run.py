@@ -756,6 +756,44 @@ def s15():
     return rows
 
 
+def s16():
+    """Why a snapshot now and then takes 10 s, by what virtax says while it does."""
+    machine, kernel = kernel_machine("s16", 1 * GIB)
+    run(kernel, "x = 0")
+    points, took = [], []
+    until = time.monotonic() + 420
+    while time.monotonic() < until and sum(ms > 2000 for ms in took) < 4:
+        run(kernel, "x += 1")
+        began, since, said = time.perf_counter(), time.time(), []
+        point = client.machine.capture(machine, name=f"s16-{len(took)}")
+        points.append(point)
+        while not (disk := client.disk.get(point.disks[0].disk)).ready:
+            now = {
+                "machine": client.machine.get(machine).waiting,
+                "disk": (disk.waiting, disk.says),
+                "not ready": sum(not client.point.get(p).ready for p in points),
+            }
+            if not said or said[-1][1] != now:
+                said.append((round(time.perf_counter() - began, 2), now))
+            time.sleep(0.02)
+        took.append(round((time.perf_counter() - began) * 1000))
+        if len(points) > 20:
+            client.point.remove(points.pop(0))
+        if took[-1] > 2000:
+            print(f"\nsnapshot {len(took)} took {took[-1]} ms", *said, sep="\n")
+            journal = ["sudo", "journalctl", "-o", "short-precise", "--no-pager"]
+            logged = subprocess.run(
+                [*journal, "--since", f"@{since:.0f}"], capture_output=True, text=True
+            )
+            lines = logged.stdout.splitlines()
+            print(
+                *(line[:600] for line in lines if "virtax" in line),
+                sep="\n",
+                flush=True,
+            )
+    return {"took_ms": took}
+
+
 SPIKES = {
     f.__name__: f
     for f in (
@@ -779,6 +817,7 @@ SPIKES = {
         s13,
         s14,
         s15,
+        s16,
     )
 }
 

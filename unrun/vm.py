@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import timedelta
 from functools import partial
 from typing import Protocol
@@ -141,10 +141,10 @@ class VirtaxMachines:
     def capture(self, machine: str, name: str) -> str:
         """Returns once the snapshot is taken, some time before the point is ready."""
         # Short of room, virtax would hold the machine still until there is some.
-        pool = self._client.cluster.pool()
-        free = sum(volume.size - volume.used for volume in pool.volumes)
-        if free - pool.reserve < MEMORY:
-            raise VmError("points and files have left no room in the pool of virtax")
+        if self._pool_share() >= 1:
+            raise VmError(
+                "the pool of virtax is full. Restarting a kernel frees what it holds"
+            )
         point = self._client.machine.capture(machine, name=name)
         # The call answers before the worker takes the snapshot. The point's disk is
         # ready once it has, and only then may the machine go on to other work.
@@ -156,7 +156,9 @@ class VirtaxMachines:
                 "the snapshot",
             )
         except (VmError, virtax.VirtaxError) as error:
-            waiting = self._client.machine.get(machine).waiting
+            waiting = None
+            with suppress(virtax.VirtaxError):
+                waiting = self._client.machine.get(machine).waiting
             # The machine stands still until it is gone.
             self._client.point.remove(point)
             if waiting and isinstance(error, VmError):
@@ -192,7 +194,15 @@ class VirtaxMachines:
         held = min(totals.pool_used, totals.memory_used)
         # All of it can be on one worker.
         in_memory = held * totals.workers / totals.memory
-        return max(in_memory, totals.pool_used / totals.pool)
+        return min(1, max(in_memory, self._pool_share()))
+
+    def _pool_share(self) -> float:
+        """1 when a snapshot of all of a machine's memory may not fit any more, into what
+        virtax does not keep for itself."""
+        pool = self._client.cluster.pool()
+        used = sum(volume.used for volume in pool.volumes)
+        size = sum(volume.size for volume in pool.volumes)
+        return used / max(1, size - pool.reserve - MEMORY)
 
     @_vm_errors()
     def busy(self, machine: str) -> bool:

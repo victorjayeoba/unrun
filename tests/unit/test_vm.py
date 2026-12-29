@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import threading
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ import pytest
 import virtax
 
 from unrun import vm
+from unrun.proxy import Proxy
 from unrun.vm import VirtaxMachines, VmError
 
 GIB = 2**30
@@ -92,39 +94,44 @@ def test_waking_is_fine_for_a_machine_that_did_not_fall_asleep(wanted, woken):
     assert machines._client.machine.woken == woken
 
 
+def cluster(used, memory_used=0, memory=16, workers=1):
+    """With a pool of 32 GiB, of which virtax keeps 8. A snapshot can take 2."""
+    volumes = [SimpleNamespace(size=32 * GIB, used=used * GIB)]
+    totals = SimpleNamespace(
+        pool_used=used * GIB,
+        memory_used=memory_used * GIB,
+        memory=memory * GIB,
+        workers=workers,
+    )
+    return SimpleNamespace(
+        pool=lambda: SimpleNamespace(volumes=volumes, reserve=8 * GIB),
+        totals=lambda: totals,
+    )
+
+
 @pytest.mark.parametrize(
-    "pool_used, pool, memory_used, workers, share",
+    "used, memory_used, workers, share",
     [
         # Small points round up in the pool: they hold no more than is in use at all.
-        (12, 100, 4, 1, 0.25),
+        (5.5, 5, 1, 0.3125),
         # What is in use can be for something else.
-        (2, 100, 14, 1, 0.125),
+        (4, 14, 1, 0.25),
         # The pool can be the first to be full.
-        (24, 32, 4, 1, 0.75),
+        (16.5, 4, 1, 0.75),
         # Of four servers with 4 each, one can hold all of it.
-        (12, 100, 3, 4, 0.75),
+        (5.5, 3, 4, 0.75),
+        # More than all of it is still all of it.
+        (23, 12, 4, 1),
     ],
 )
 def test_points_hold_at_most_the_smaller_of_two_figures(
-    pool_used, pool, memory_used, workers, share
+    used, memory_used, workers, share
 ):
     machines = VirtaxMachines.__new__(VirtaxMachines)
-    totals = SimpleNamespace(
-        pool_used=pool_used,
-        pool=pool,
-        memory_used=memory_used,
-        memory=16,
-        workers=workers,
+    machines._client = SimpleNamespace(
+        cluster=cluster(used, memory_used, workers=workers)
     )
-    machines._client = SimpleNamespace(cluster=SimpleNamespace(totals=lambda: totals))
     assert machines.pool_used() == share
-
-
-def pool(free, reserve):
-    volumes = [
-        SimpleNamespace(size=32 * GIB, used=(32 - free) * GIB),
-    ]
-    return SimpleNamespace(volumes=volumes, reserve=reserve * GIB)
 
 
 def test_a_snapshot_the_pool_has_no_room_for_is_not_asked_for():
@@ -132,9 +139,9 @@ def test_a_snapshot_the_pool_has_no_room_for_is_not_asked_for():
     # virtax would hold the machine still until there is room.
     machines._client = SimpleNamespace(
         machine=SimpleNamespace(capture=lambda *args, **options: pytest.fail("asked")),
-        cluster=SimpleNamespace(pool=lambda: pool(free=9, reserve=8)),
+        cluster=cluster(used=22),
     )
-    with pytest.raises(VmError, match="no room in the pool"):
+    with pytest.raises(VmError, match="pool of virtax is full"):
         machines.capture("m1", "c1")
 
 
@@ -150,11 +157,36 @@ def test_a_snapshot_that_does_not_come_says_what_virtax_waits_for(monkeypatch):
     machines._client = SimpleNamespace(
         machine=machine,
         point=SimpleNamespace(remove=gone.append),
-        cluster=SimpleNamespace(pool=lambda: pool(free=32, reserve=8)),
+        cluster=cluster(used=0),
     )
     with pytest.raises(VmError, match="longer than 10 s: its disk waits for room"):
         machines.capture("m1", "c1")
     assert gone == [point]
+
+
+def test_a_snapshot_that_does_not_come_goes_even_when_virtax_does_not_say_why():
+    def away(thing):
+        raise virtax.Unavailable(None, "virtax is away")
+
+    gone, point = (
+        [],
+        SimpleNamespace(id="p1", disks=[SimpleNamespace(disk="d1")], failed=None),
+    )
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    machines._client = SimpleNamespace(
+        machine=SimpleNamespace(capture=lambda machine, name: point, get=away),
+        disk=SimpleNamespace(get=lambda disk: SimpleNamespace(failed="it broke")),
+        point=SimpleNamespace(remove=gone.append),
+        cluster=cluster(used=0),
+    )
+    with pytest.raises(VmError, match="it broke"):
+        machines.capture("m1", "c1")
+    assert gone == [point]
+
+
+def test_a_kernel_does_not_count_as_dead_while_its_snapshot_is_waited_for():
+    dead_after = inspect.signature(Proxy).parameters["dead_after"].default
+    assert vm.SNAPSHOT_LIMIT + 4 <= dead_after
 
 
 def test_what_virtax_says_can_make_no_sense():

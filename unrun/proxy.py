@@ -85,7 +85,8 @@ def _clocked(call, args):
         yield
     finally:
         took = (time.perf_counter() - began) * 1000
-        log.debug("%s%s took %.0f ms", call.__name__, args, took)
+        # Only the first, for one of the others is the kernel's key.
+        log.debug("%s(%s) took %.0f ms", call.__name__, *args[:1] or [""], took)
 
 
 class _ShutDown(Exception):
@@ -411,7 +412,7 @@ class Proxy:
             if cell.pool_before is None:
                 if used > POOL_SHARE:
                     cell.due = clock() + self.mid_cell_every
-                    raise VmError("points hold half of the server's memory already")
+                    raise VmError("points hold half of the server's room already")
                 cell.pool_before = used
             if used - cell.pool_before > MID_SHARE:
                 points = len(self._tree.points(self._branch))
@@ -462,7 +463,8 @@ class Proxy:
         if full:
             if not await self._all_stored(MERGE_LIMIT):
                 return False
-            await self._give_up_points()
+            if not await self._give_up_points():
+                return False
         elif not await self._drop_mid_points():
             return False
         points, warnings = self._tree.points(self._branch), dict(self._warnings)
@@ -486,22 +488,33 @@ class Proxy:
             log.warning("could not tell how much the points hold: %s", error)
             return False
         self._floor = min(self._floor, used)
-        return used > POOL_SHARE and used - self._floor > MID_SHARE
+        return used > POOL_SHARE and used - self._floor > self._fair_share()
 
-    async def _give_up_points(self) -> None:
+    def _fair_share(self) -> float:
+        """How much this kernel's points may add to what was held before. Never all that
+        was left, because giving them up needs some room too."""
+        return min(MID_SHARE, (1 - self._floor) / 2)
+
+    async def _give_up_points(self) -> bool:
         """All at once, for the newest holds everything the older ones do. Waits for the
-        merge, because a point taken before it would hold on to all that is merged."""
+        merge, because a point taken before it would hold on to all that is merged.
+        Returns whether it did: without room for a new point the old ones stay."""
         points = len(self._tree.points(self._branch))
+        try:
+            await self._fill_layers(max(1, LAYERS - points))
+        except VmError as error:
+            log.warning("the points stay: %s", error)
+            return False
         await self._remove_points(self._tree.drop(self._branch))
         on = f" on branch {self._branch}" if len(self._tree.branches()) > 1 else ""
         self._warnings["gave up"] = (
             f"unrun cannot go back to before cell {self._done_cell}{on} any more: "
-            "points held half of the server's memory\n"
+            "points held half of the server's room\n"
         )
         clock = asyncio.get_running_loop().time
-        enough, until = self._floor + MID_SHARE / 2, clock() + MERGE_LIMIT
+        enough = self._floor + self._fair_share() / 2
+        until = clock() + MERGE_LIMIT
         try:
-            await self._fill_layers(LAYERS - points)
             while (used := await self._vm(self._machines.pool_used)) > enough:
                 if clock() > until:
                     break
@@ -509,6 +522,7 @@ class Proxy:
             self._floor = used
         except VmError as error:
             log.warning("could not wait for the room of points: %s", error)
+        return True
 
     def _warn(self, where: str, cell: int, error: VmError) -> None:
         self._warnings["missed"] = (

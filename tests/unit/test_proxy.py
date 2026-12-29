@@ -40,6 +40,13 @@ def test_jupyters_own_client_takes_the_proxy_for_a_kernel(client):
     client.wait_for_ready(timeout=20)
 
 
+def test_the_log_does_not_show_the_key(fake, caplog):
+    with caplog.at_level("DEBUG", logger="unrun"):
+        with proxy_module._clocked(fake.create_kernel, ("the-name", "the-key")):
+            pass
+    assert "the-name" in caplog.text and "the-key" not in caplog.text
+
+
 def test_point_at_start_and_after_each_cell(client, fake):
     run(client, "a = 1")
     run(client, "b = 2")

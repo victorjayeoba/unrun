@@ -64,6 +64,33 @@ def test_it_is_not_given_up_for_what_others_hold(client, fake, tree):
     assert run(client, "%tree") == "main: start, cell 1, cell 2, cell 3"
 
 
+def test_points_stay_while_there_is_no_room_for_a_new_one(
+    client, fake, tree, monkeypatch
+):
+    """Others have filled the server, and what is given up now has no successor."""
+    fill(client, fake, tree)
+
+    def refuse(machine, name):
+        raise VmError("the pool is full")
+
+    monkeypatch.setattr(fake, "capture", refuse)
+    assert run(client, "a = 3") == ""
+    said = run(client, "a = 4")
+    assert "missed a point after cell 4: the pool is full" in said
+    assert run(client, "%unrun 3") == "back to before cell 3"
+
+
+def test_they_are_given_up_in_time_on_a_server_that_was_nearly_full(client, fake, tree):
+    fake.used = 0.8
+    for n in range(3):
+        assert run(client, f"a = {n}") == ""
+    fake.used = 0.88
+    assert run(client, "a = 3") == ""
+    # Half of what was left, which leaves enough for the merge.
+    fake.used = 0.92
+    assert "back to before cell 4 any more" in run(client, "a = 4")
+
+
 def test_a_branch_stays_when_the_others_points_go(client, fake, tree):
     fill(client, fake, tree)
     fake.used = 0.1
@@ -77,10 +104,19 @@ def test_a_branch_stays_when_the_others_points_go(client, fake, tree):
     assert run(client, "%switch try") == "on branch try, after cell 3"
 
 
-def test_a_point_that_fails_after_that_is_taken_again(client, fake, tree):
+def test_a_point_that_fails_after_that_is_taken_again(client, fake, tree, monkeypatch):
     fill(client, fake, tree, cells=8)
-    fake.fail_next.add("capture")
+    capture, failed = fake.capture, []
+
+    def fail_once(machine, name):
+        if name == "k-main-c8" and not failed:
+            failed.append(name)
+            raise VmError("virtax was away")
+        return capture(machine, name)
+
+    monkeypatch.setattr(fake, "capture", fail_once)
     run(client, "a = 8")
+    assert failed
     assert run(client, "%unrun") == "back to before cell 9"
 
 

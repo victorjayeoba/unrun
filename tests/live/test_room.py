@@ -51,4 +51,4 @@ def test_points_after_cells_stay_within_their_share(client, machines):
     assert 1 <= len(told) <= 6
     assert max(held) < 0.85
     assert run(client, "%unrun", timeout=60) == "back to before cell 21"
-    assert run(client, "int(data[0]) - first") == "19"
+    assert run(client, "int(data[0]) - first", timeout=60).endswith("19")

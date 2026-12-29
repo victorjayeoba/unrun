@@ -13,6 +13,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 
 PICTURE = Path("results/jupyterlab.png")
 REWIND_PICTURE = Path("results/rewind.png")
+BRANCH_PICTURE = Path("results/branch.png")
 TRAINING = """\
 import time
 loss, step = 1.0, 0
@@ -22,6 +23,15 @@ while True:
     if step % 100 == 0:
         print(step, round(loss, 3), end="   ")
     time.sleep(0.01)"""
+LEARN = """\
+loss, tried = 1.0, []
+def train(rate):
+    global loss
+    for step in range(100):
+        loss *= 1 - rate
+    tried.append(rate)
+    return round(loss, 3)
+train(0.005)"""
 
 
 @contextmanager
@@ -125,3 +135,26 @@ def test_rewind_in_jupyterlab(leaves_nothing, tmp_path):
     assert "KeyboardInterrupt" not in cell_says
     step, loss = re.fullmatch(r"\((\d+), (0\.\d+)\)", state).groups()
     assert 500 < int(step) < 1500
+
+
+def test_branches_in_jupyterlab(leaves_nothing, tmp_path):
+    cells = (
+        LEARN,
+        "%branch fast",
+        "train(0.05), tried",
+        "%switch main",
+        "train(0.01), tried",
+        "%tree",
+    )
+    with jupyterlab(tmp_path) as url, chrome() as context:
+        page = open_notebook(context, url)
+        said = [run_cell(page, code) for code in cells]
+        page.screenshot(path=BRANCH_PICTURE)
+    assert said == [
+        "0.606",
+        "on branch fast, after cell 1",
+        "(0.004, [0.005, 0.05])",
+        "on branch main, after cell 1",
+        "(0.222, [0.005, 0.01])",
+        "* main: start, cell 1, cell 2\n  fast, from cell 1 of main: cell 2",
+    ]

@@ -2,7 +2,7 @@
 # Installs virtax on this server alone, over SSH to itself, and writes .virtax/env.
 set -euo pipefail
 
-export VIRTAX_VERSION=0.1.26
+export VIRTAX_VERSION=${VIRTAX_VERSION:-0.1.26}
 pool=${VIRTAX_POOL:-32GiB}
 away=${VIRTAX_PUT_AWAY:-8GiB}
 

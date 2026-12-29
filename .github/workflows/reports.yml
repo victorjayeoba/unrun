@@ -1,0 +1,49 @@
+name: reports
+
+on:
+  push:
+    branches: [reports]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: ${{ matrix.script }} ${{ matrix.version }} ${{ matrix.n }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [first_writes]
+        version: [0.1.25, 0.1.26]
+        n: [1, 2, 3]
+        include:
+          - { script: disk_layers, version: 0.1.26, n: 1 }
+          - { script: short_pool, version: 0.1.26, n: 1, pool: 8GiB }
+          - { script: short_pool, version: 0.1.26, n: 2, pool: 8GiB }
+    env:
+      VIRTAX_VERSION: ${{ matrix.version }}
+      VIRTAX_POOL: ${{ matrix.pool || '32GiB' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Run
+        run: |
+          source .virtax/env
+          python3 -m venv .venv
+          .venv/bin/pip install -q virtax==$VIRTAX_VERSION
+          .venv/bin/python reports/${{ matrix.script }}.py
+      - name: The same on this server with 0.1.26
+        if: matrix.version == '0.1.25'
+        env:
+          VIRTAX_VERSION: 0.1.26
+        run: |
+          source .virtax/env
+          ci/install-virtax.sh > upgrade.log 2>&1 || { tail -40 upgrade.log; exit 1; }
+          .venv/bin/pip install -q virtax==$VIRTAX_VERSION
+          .venv/bin/python reports/${{ matrix.script }}.py
+      - name: What virtax logged
+        if: always()
+        run: |
+          sudo journalctl -u 'virtax-*' --no-pager | grep -i -E 'in its processors. sight|cannot be quieted|has not gone through|WARN' | cut -c1-700 | tail -40 || true

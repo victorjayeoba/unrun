@@ -1,7 +1,8 @@
 """What virtax points can do for a live Python kernel. Usage: run.py [s1 s3 ...]"""
 
-import os
 import json
+import os
+import re
 import statistics
 import subprocess
 import sys
@@ -758,42 +759,335 @@ def s15():
     return rows
 
 
-def s16():
-    """Why a snapshot now and then takes 10 s, by what virtax says while it does."""
+def many_snapshots(pace):
+    """How many snapshots of one machine come before one takes over 15 s, the last 20
+    kept, and what virtax says about that one."""
     machine, kernel = kernel_machine("s16", 1 * GIB)
     run(kernel, "x = 0")
-    points, took = [], []
-    until = time.monotonic() + 420
-    while time.monotonic() < until and sum(ms > 2000 for ms in took) < 4:
+    points, took, stuck = [], [], None
+    until = time.monotonic() + 300
+    while time.monotonic() < until and not stuck and len(took) < 600:
         run(kernel, "x += 1")
-        began, since, said = time.perf_counter(), time.time(), []
-        point = client.machine.capture(machine, name=f"s16-{len(took)}")
-        points.append(point)
-        while not (disk := client.disk.get(point.disks[0].disk)).ready:
-            now = {
-                "machine": client.machine.get(machine).waiting,
-                "disk": (disk.waiting, disk.says),
-                "not ready": sum(not client.point.get(p).ready for p in points),
-            }
-            if not said or said[-1][1] != now:
-                said.append((round(time.perf_counter() - began, 2), now))
-            time.sleep(0.02)
+        time.sleep(pace)
+        began, since = time.perf_counter(), time.time()
+        points.append(client.machine.capture(machine, name=f"s16-{len(took)}"))
+        while not client.disk.get(points[-1].disks[0].disk).ready:
+            if time.perf_counter() - began > 15:
+                stuck = str(client.machine.get(machine))
+                break
+            time.sleep(0.01)
         took.append(round((time.perf_counter() - began) * 1000))
         if len(points) > 20:
             client.point.remove(points.pop(0))
-        if took[-1] > 2000:
-            print(f"\nsnapshot {len(took)} took {took[-1]} ms", *said, sep="\n")
-            journal = ["sudo", "journalctl", "-o", "short-precise", "--no-pager"]
-            logged = subprocess.run(
-                [*journal, "--since", f"@{since:.0f}"], capture_output=True, text=True
-            )
-            lines = logged.stdout.splitlines()
-            print(
-                *(line[:600] for line in lines if "virtax" in line),
-                sep="\n",
-                flush=True,
-            )
-    return {"took_ms": took}
+    slow = {n: ms for n, ms in enumerate(took, 1) if ms > 1000}
+    result = {"snapshots": len(took), "median": sorted(took)[len(took) // 2]}
+    result |= {"slow": slow, "stuck": stuck}
+    print(result, flush=True)
+    if stuck:
+        logged = subprocess.run(
+            [
+                "sudo",
+                "journalctl",
+                "-u",
+                "virtax-worker*",
+                "--since",
+                f"@{since - 5:.0f}",
+            ],
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        print(*(line[:700] for line in logged[:80]), sep="\n", flush=True)
+        for seconds in (15, 30):
+            time.sleep(seconds)
+            print(seconds, "s later:", client.machine.get(machine), flush=True)
+        while points:
+            client.point.remove(points.pop())
+        time.sleep(10)
+        print("without points:", client.machine.get(machine), flush=True)
+    return result
+
+
+def s16a():
+    """Snapshots as fast as they come."""
+    return many_snapshots(0)
+
+
+def s16b():
+    """Snapshots at the pace of somebody who runs short cells."""
+    return many_snapshots(1)
+
+
+def there_and_back(pace):
+    """Leaves a kernel for a branch and comes back, the way %branch and %switch do."""
+    machine, kernel = kernel_machine("s17", 2 * GIB)
+    run(kernel, "v = 0")
+    main, others, rows = [], [], []
+
+    def snapshot(name):
+        point, began = client.machine.capture(machine, name=name), time.perf_counter()
+        while not client.disk.get(point.disks[0].disk).ready:
+            took = time.perf_counter() - began
+            if took > 30:
+                print("no snapshot:", client.machine.get(machine), flush=True)
+                print("no snapshot:", client.point.get(point), flush=True)
+                raise TimeoutError(f"{name} was not taken in 30 s")
+            time.sleep(0.01)
+        row["took_ms"].append(round((time.perf_counter() - began) * 1000))
+        return point
+
+    for n in range(45):
+        since, row = time.time(), {"round": n, "took_ms": []}
+        run(kernel, "v")
+        time.sleep(pace)
+        main.append(snapshot(f"main-{n}"))
+        time.sleep(pace)
+        run(kernel, f"v = {n}")
+        others.append(snapshot(f"other-{n}"))
+        ready(main[-1])
+        fork = start_from(main[-1], f"s17-{n}")
+        kernel = attach(fork)
+        threading.Thread(target=remove, args=(machine,)).start()
+        machine = fork
+        if len(main) > 20:
+            client.point.remove(main.pop(0))
+        said = subprocess.run(
+            ["sudo", "journalctl", "-u", "virtax-worker*", "--since", f"@{since:.0f}"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        stored = re.findall(r"layer of memory is whole.*? bytes=(\d+)", said)
+        row["pool_mib"] = pool_used_mib()
+        row["stored_mib"] = [int(size) // 1024**2 for size in stored]
+        row["merged"] = re.findall(r"merged into one.*? layers=(\d+)", said)
+        print(row, flush=True)
+        rows.append(row)
+    return rows
+
+
+def s17a():
+    """Whether 45 branches can be left and come back from, one right after the other."""
+    return there_and_back(pace=0)
+
+
+def s17b():
+    """The same with some seconds in between, in which virtax can merge layers."""
+    return there_and_back(pace=2)
+
+
+SUMS = "[int(page) for page in a.reshape(-1, 4096).sum(axis=1)]"
+
+
+def forks_read_right(make, read):
+    """Eight machines from one point, all running, each asked for all its data."""
+    machine, kernel = kernel_machine("s18", 2 * GIB)
+    run(kernel, make)
+    expected = run(kernel, read)
+    checked, wrong, until = 0, [], time.monotonic() + 300
+    while time.monotonic() < until:
+        point = capture(machine, "s18")
+        if (said := run(kernel, read)) != expected:
+            wrong.append(("parent", said[:200]))
+        forks = []
+        for n in range(8):
+            forks.append(start_from(point, f"s18-{n}"))
+            fork = attach(forks[-1])
+            checked += 1
+            if (said := run(fork, read)) != expected:
+                again = [run(fork, read)[:200] for _ in range(3)]
+                state = run(fork, "wrong() if 'wrong' in globals() else None")
+                wrong.append((n, said[:200], again, state, available_mib()))
+                print("WRONG", wrong[-1], "expected", expected[:200], flush=True)
+        for fork in forks:
+            remove(fork)
+        client.point.remove(point)
+    print({"checked": checked, "wrong": len(wrong)}, flush=True)
+    return {"checked": checked, "wrong": wrong}
+
+
+def s18a():
+    """Whether a machine from a point has the array its parent had."""
+    make = (
+        HOLD.format(size=512 * 1024**2)
+        + f"""
+sums = {SUMS}
+def wrong():
+    return [(n, was, now) for n, (was, now) in enumerate(zip(sums, {SUMS})) if was != now][:20]
+"""
+    )
+    return forks_read_right(make, "int(a.sum())")
+
+
+def s18b():
+    """Whether it has the Python objects its parent had."""
+    return forks_read_right(
+        f"data = [float(n) for n in range({16 * 1024**2})]", "sum(data)"
+    )
+
+
+def many_small_cells(options):
+    """The room that the points after 150 small cells take, with the last 20 kept."""
+    machine = boot("s19", 1 * GIB)
+    launch_kernel(machine, options)
+    kernel, points, rows = attach(machine), [], []
+
+    def note(what):
+        totals = client.cluster.totals()
+        rows.append(
+            {
+                "after": what,
+                "pool_mib": pool_used_mib(),
+                "available_mib": available_mib(),
+                "virtax_memory_used_mib": totals.memory_used // 1024**2,
+                "points": len(client.point.list()),
+            }
+        )
+        print(rows[-1], flush=True)
+
+    note("start")
+    for n in range(1, 151):
+        run(kernel, f"x = {n}")
+        points.append(capture(machine, f"s19-{n}", 30))
+        if len(points) > 20:
+            client.point.remove(points.pop(0))
+        if n % 10 == 0:
+            note(f"{n} cells")
+    for seconds in (5, 25):
+        time.sleep(seconds)
+        note(f"{seconds} s more")
+    while points:
+        client.point.remove(points.pop())
+    for seconds in (3, 7, 20):
+        time.sleep(seconds)
+        note(f"all removed, {seconds} s more")
+    for n in range(10):
+        client.point.remove(capture(machine, "s19-last", 30))
+    for seconds in (3, 7, 20):
+        time.sleep(seconds)
+        note(f"ten short ones, {seconds} s more")
+    return rows
+
+
+def s19a():
+    """The room of many small points, for a kernel as it is."""
+    return many_small_cells("")
+
+
+def s19b():
+    """The same when IPython does not write its history to the disk."""
+    return many_small_cells("--HistoryManager.hist_file=:memory:")
+
+
+def s20():
+    """What gives back the room of cells that write a file each: removing the points,
+    sleep, or going on in a machine from the last point."""
+    machine = boot("s20", 1 * GIB)
+    launch_kernel(machine, "--HistoryManager.hist_file=:memory:")
+    kernel, rows = attach(machine), []
+
+    def note(what):
+        rows.append({"after": what, "pool_mib": pool_used_mib()})
+        print(rows[-1], flush=True)
+
+    def cells(what):
+        points = []
+        for n in range(25):
+            run(kernel, f"open('/tmp/out.txt', 'w').write('{n}' * 1000)")
+            points.append(capture(machine, f"s20-{n}", 30))
+        note(f"25 cells {what}")
+        for point in points[:-1]:
+            client.point.remove(point)
+        time.sleep(5)
+        note("all but the last point removed")
+        return points[-1]
+
+    note("start")
+    last = cells("in the first machine")
+    fork = start_from(last, "s20-fork")
+    kernel = attach(fork)
+    remove(machine)
+    client.point.remove(last)
+    machine = fork
+    for seconds in (5, 20):
+        time.sleep(seconds)
+        note(f"{seconds} s after it went on in a machine from that point")
+    last = cells("in the second machine")
+    client.point.remove(last)
+    client.machine.hibernate(machine, wait=True)
+    time.sleep(5)
+    note("asleep, without points")
+    client.machine.wake(machine, wait=True)
+    time.sleep(5)
+    note("awake")
+    remove(machine)
+    time.sleep(5)
+    note("the machine removed")
+    return rows
+
+
+def s21():
+    """How long 500 MiB of new data takes: in memory never used before, and in memory
+    that was used and freed, with and without a point before it."""
+    machine, kernel = kernel_machine("s21", 3 * GIB)
+    run(kernel, "import time, numpy as np")
+    make = (
+        "t = time.monotonic(); {} = np.full(500 * 2**20, {}, np.uint8); "
+        "print(time.monotonic() - t)"
+    )
+    rows = []
+
+    def new(where, name):
+        row = {"where": where, "s": round(float(run(kernel, make.format(name, 3))), 2)}
+        print(row, flush=True)
+        rows.append(row)
+
+    def point(name):
+        ready(client.machine.capture(machine, name=name), 120)
+        time.sleep(5)
+
+    new("never used, no point", "a")
+    run(kernel, "del a")
+    new("used and freed, no point", "a")
+    for n in range(2):
+        point(f"s21-{n}-fresh")
+        new("never used, after a point", f"b{n}")
+        run(kernel, f"del b{n}")
+        point(f"s21-{n}-freed")
+        new("used and freed, after a point", f"c{n}")
+        run(kernel, f"del c{n}")
+    point("s21-quick")
+    client.machine.capture(machine, name="s21-at-once")
+    new("used and freed, right after a point", "d")
+    return rows
+
+
+def s22():
+    """Which step changes the state of Python's random numbers, if any does."""
+    machine, kernel = kernel_machine("s22", 1 * GIB)
+    versions = "import ipykernel, IPython, sys; sys.version, ipykernel.__version__"
+    print(run(kernel, versions), run(kernel, "IPython.__version__"), flush=True)
+    state = "hash(random.getstate())"
+    begin = f"import random; random.seed(0); a = random.random(); print({state})"
+    rows = []
+
+    def note(kernel, what):
+        rows.append({"step": what, "state": run(kernel, f"print({state})")})
+        print(rows[-1], flush=True)
+
+    rows.append({"step": "in the cell", "state": run(kernel, begin)})
+    print(rows[-1], flush=True)
+    note(kernel, "the next cell")
+    time.sleep(3)
+    note(kernel, "3 s later")
+    point = capture(machine, "s22")
+    note(kernel, "after the snapshot")
+    for n in range(3):
+        fork = start_from(point, f"s22-{n}")
+        kernel = attach(fork)
+        note(kernel, f"started from it, {n}")
+        note(kernel, f"started from it, {n}, once more")
+        print(run(kernel, "round(random.random(), 3)"), flush=True)
+        remove(fork)
+    return rows
 
 
 SPIKES = {
@@ -819,7 +1113,17 @@ SPIKES = {
         s13,
         s14,
         s15,
-        s16,
+        s16a,
+        s16b,
+        s17a,
+        s17b,
+        s18a,
+        s18b,
+        s19a,
+        s19b,
+        s20,
+        s21,
+        s22,
     )
 }
 

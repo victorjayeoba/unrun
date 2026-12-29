@@ -1,0 +1,27 @@
+{
+  "about": "An idle kernel that holds 1 GiB.",
+  "host": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpus": 4,
+    "memory_gib": 15.6,
+    "nested": true,
+    "kernel": "7.0.0-1024-azure",
+    "virtax": "0.1.26",
+    "commit": "93134630fe69910560ce7b13d5b409b676aaba2e",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52526347394"
+  },
+  "rows": {
+    "the first cell after sleep": [
+      0.9819,
+      0.7429,
+      0.7699,
+      0.784
+    ],
+    "MiB given back": [
+      2219,
+      1727,
+      1764,
+      1741
+    ]
+  }
+}

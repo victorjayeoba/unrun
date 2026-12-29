@@ -1,10 +1,10 @@
 # What virtax points can do for a live Python kernel
 
-Measured with virtax 0.1.25 to decide what to build: s1 to s10 on 28 December 2026, before any of unrun was written, the rest on 29 December.
+Measured to decide what to build: s1 to s10 on 28 December 2026, before any of unrun was written, the rest on 29 December. s1 to s14 ran on virtax 0.1.25. From s15 on each section names its version, because 0.1.26 came out in between.
 
 **Host:** free GitHub-hosted `ubuntu-26.04` runners, 4 vCPU and 15 GiB of memory, kernel 7.0, virtax installed on one node. The runners are virtual machines themselves, so every number is nested. Each test had a fresh runner, some AMD EPYC and some Intel Xeon, so compare numbers inside a table and not between tables. Every test ran once unless a row says otherwise.
 
-The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880), [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112), and [s13 and s14](https://github.com/victorjayeoba/unrun/actions/runs/52500828448).
+The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880), [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112), [s13 and s14](https://github.com/victorjayeoba/unrun/actions/runs/52500828448), s15 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52515530499), [2](https://github.com/victorjayeoba/unrun/actions/runs/52517022162), [3](https://github.com/victorjayeoba/unrun/actions/runs/52517034218)) and on 0.1.26 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52518938311), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521044118), [3](https://github.com/victorjayeoba/unrun/actions/runs/52521051166), [4](https://github.com/victorjayeoba/unrun/actions/runs/52521057836)), s16 on [0.1.25](https://github.com/victorjayeoba/unrun/actions/runs/52522695295) and [0.1.26](https://github.com/victorjayeoba/unrun/actions/runs/52522688943), [s17](https://github.com/victorjayeoba/unrun/actions/runs/52520479996), s18 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52521727539), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521733454)), [s19](https://github.com/victorjayeoba/unrun/actions/runs/52521972350), s20 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523940645), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523952398)), s21 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523946807), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523958305)) and on 0.1.26 (the two of s20), and s22 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52525301488), [2](https://github.com/victorjayeoba/unrun/actions/runs/52525307102)).
 
 To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.py s3` on a host that has virtax.
 
@@ -19,6 +19,10 @@ To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.p
 | How often to take a point inside a cell? | Every 10 s, within a budget. When the budget is used up, drop every mid-cell point and start again | s5: the cell keeps 94.5% of its speed, but room runs out. s10 to s12: room comes back when they all go together, and only once virtax merges the layers they left |
 | How many points to keep? | 20 per branch, and all but the state of now go when points hold half of the memory | s7: 89 were held at once and the oldest still started. What ran out was room in the pool. s14: removing only the older ones frees nothing |
 | Are branches cheap? | Yes | s2: five more kernels on the same 2 GiB cost 255 MiB together |
+| Where does IPython keep its history? | In memory | s19: on the disk it cost about 155 MiB of the pool for every cell, and removing the points did not give that back |
+| Which version of virtax? | 0.1.26 | s16 and s21: no small cell waits for seconds any more, and reading and rewriting are faster. Making much new data is slower, and the README says so |
+| What when the pool is full? | Take no snapshot, and say so | s16: virtax holds the machine still until there is room, and unrun took its kernel for dead |
+| How do we ask whether a kernel is there? | With IPython's tip of the day turned off | s22: each question drew one of the user's random numbers |
 | What becomes of a branch that is left? | Its last point stays, its machine goes | s13: coming back takes as long as waking a hibernated machine, and leaving is faster |
 
 ## s1: how long a capture holds the kernel still
@@ -115,7 +119,7 @@ A cell counts in a loop and appends every number to a list. A point is taken whi
 
 | | Reached | What happened |
 |---|---|---|
-| A point after each cell, all kept | 89 | The pool was full: 32 GiB, of which virtax keeps 8 free. About 270 MiB a point for cells that change one variable |
+| A point after each cell, all kept | 89 | The pool was full: 32 GiB, of which virtax keeps 8 free. About 270 MiB a point for cells that change one variable, much of it IPython's history, as s19 found later |
 | A point after each cell, the last 20 kept | 100 of 100 | The first took 1.4 s. Of the other nine recorded (the first five and the last five), 275 to 367 ms a cell. The oldest point still started |
 | Undo after undo, each from the machine before | 80 of 80 | Of the ten recorded, eight took 297 to 359 ms and two took 3.2 and 3.5 s |
 
@@ -218,6 +222,102 @@ Twelve cells that each rewrite 300 MiB, with a point after each.
 The newest point holds everything the older ones do, so the room comes back only when all go. The merge takes a few seconds and needs some room of its own first. A point taken before it is done would hold on to all of it, so unrun waits, and then takes the state of now again.
 
 With that in place, twenty cells that rewrite 700 MiB each kept the pool between 18% and 57% of the memory in two runs. The earlier points were given up three and four times.
+
+## s15: cells that touch much memory after a point
+
+A kernel holding one array of 700 MiB. The times are the cell's own. Three runs on 0.1.25, four on 0.1.26, on four kinds of CPU.
+
+| The cell | No point | After a point, 0.1.25 | After a point, 0.1.26 |
+|---|---|---|---|
+| rewrites it, `a += 1` | 0.03 to 0.10 s | 12.1 to 15.7 s | 8.6 to 13.0 s |
+| rewrites it while the point is still being stored | | 12.3 to 16.1 s | 9.2 to 12.5 s |
+| rewrites it once more | | under 0.1 s | under 0.1 s |
+| reads it, `a.sum()` | 0.21 to 0.34 s | 1.3 to 2.6 s | 0.5 to 0.7 s |
+| makes another, `b = a + 1` | 2.5 to 4.7 s | 4.3 to 7.5 s | 24.3 to 38.1 s |
+
+700 MiB are 179,200 pages of memory, and the first write to each after a point has to leave the machine once. At 10 to 12 s that is about 60 µs a page. Our hosts are virtual machines themselves, where leaving a machine is known to be slow, and we have not measured this on bare metal.
+
+## s16: how many snapshots one machine can take
+
+A small cell and a snapshot, over and over, with the last 20 points kept. IPython's history was on the disk.
+
+| | Snapshots until one did not come | Median |
+|---|---|---|
+| 0.1.25, one after the other | 154 | 55 ms |
+| 0.1.25, one a second | 154 | 54 ms |
+| 0.1.26, one after the other | 156 | 60 ms |
+| 0.1.26, one a second | 156 | 67 ms |
+
+virtax says why: the machine's disk waits for room in the pool, which has less than the 8 GiB free that it keeps. Until points are removed the machine stands still, and it goes on when they are. s19 shows what had filled the pool.
+
+In some runs on 0.1.25 every thirtieth snapshot also took 1.3 to 3.2 s. On 0.1.26 we have not seen that.
+
+## s17: branches made quickly
+
+`%branch` and `%switch` back, 45 times, on 0.1.26. Every snapshot after the first took 28 to 124 ms. The pool grew by about 500 MiB each time, because every branch keeps its points, and held 22.7 GiB in the end. virtax keeps 8 of the 32 GiB free, so a few more would have filled it.
+
+## s18: is a restored kernel the same everywhere?
+
+Machines from one point compared with the kernel it was taken of, page by page, on 0.1.26 in two runs. Of 240 comparisons of an array of 512 MiB and 40 of Python objects none was wrong.
+
+## s19: what fills the pool
+
+150 cells that each set one variable, with the last 20 points kept, on 0.1.26.
+
+| | IPython's history on the disk | In memory |
+|---|---|---|
+| Pool used at the start | 576 MiB | 576 MiB |
+| after 30 cells | 8,064 MiB | 4,608 MiB |
+| after 70 | 13,952 MiB | 5,376 MiB |
+| after 150 | 23,744 MiB | 5,440 MiB |
+| all points removed | 20,608 MiB | 2,304 MiB |
+| Host memory available, start and end | 13,045 and 12,811 MiB | 13,051 and 12,920 MiB |
+
+IPython writes each cell to its history file, so every point got a layer of the disk of its own. The pool gives out 64 MiB at a time, and virtax keeps the layers of a disk for as long as the machine is there. unrun now starts the kernel with its history in memory.
+
+The host's memory hardly moved in either case: the pool counts 64 MiB for a layer that holds much less. So unrun no longer takes the pool's figure for the memory that points hold when less than that is in use altogether.
+
+## s20: cells that write files
+
+25 cells that each write a small file, with a point after each, on 0.1.26 in two runs.
+
+| Pool used | Run 1 | Run 2 |
+|---|---|---|
+| At the start | 576 MiB | 576 MiB |
+| After 25 cells | 4,992 MiB | 4,480 MiB |
+| All but the last point removed | 3,456 MiB | 2,944 MiB |
+| Going on in a new machine from that point | 1,984 MiB | 1,472 MiB |
+| 25 cells more | 5,376 MiB | 4,864 MiB |
+| All points removed and hibernated | 2,304 MiB | 1,792 MiB |
+| The machine removed | 0 | 0 |
+
+Files do what the history did, and there we cannot help it. Going back, changing branches and sleep each give part of the room back.
+
+## s21: making 500 MiB of new data
+
+| | 0.1.25, two runs | 0.1.26, two runs |
+|---|---|---|
+| Memory never used before, no point | 1.8 and 2.0 s | 2.2 and 2.6 s |
+| Memory used and freed, no point | 0.2 and 0.8 s | 0.7 and 1.0 s |
+| Never used, after a stored point | 2.1 to 2.9 s | 3.6 to 6.7 s |
+| Used and freed, after a stored point | 2.2 to 3.1 s | 3.2 to 7.1 s |
+| Used and freed, while a point is being stored | 2.5 and 3.0 s | 19.5 and 21.0 s |
+
+The same shows in a notebook with unrun, in the `cells` benchmark. Without unrun, making the data took a median of 4.2 to 5.6 s on either version.
+
+| | 0.1.25, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526857297) | 0.1.26, [two runs](https://github.com/victorjayeoba/unrun/actions/runs/52526863614) and [the README's](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) |
+|---|---|---|
+| Making 500 MiB, median and worst | 6.1 and 7.7 s, 7.8 s | 10.2 to 16.0 s, 22.8 s |
+| Rewriting 500 MiB, median | 8.7 and 8.8 s | 6.9 to 8.4 s |
+| A small cell, median and worst | 0.13 and 0.24 s, 3.6 s | 0.24 to 0.31 s, 0.7 s |
+
+## s22: random numbers
+
+A kernel with `random.seed(0)`, a point, and three machines from it, on 0.1.26 in two runs. The state of Python's random numbers was the same before and after the snapshot, and different in every restored kernel, by the same amount each time.
+
+It was not the restore. unrun asks a kernel with `kernel_info_request` whether it is there, the answer has IPython's banner in it, and the banner ends in a tip that IPython picks with `random.choice`. JupyterLab asks the same when it connects. In a plain kernel on a Mac, one request turns the next number after `random.seed(0); random.random()` from 0.758 into 0.040.
+
+unrun asks before every snapshot inside a cell too, so a long simulation with a fixed seed would have given another result than without unrun. The kernel now starts with `--InteractiveShell.enable_tip=False`.
 
 ## Why the room comes back late
 

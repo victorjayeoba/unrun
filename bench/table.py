@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-MARKS = "<!-- numbers -->\n", "<!-- /numbers -->"
 # What it says, the benchmark, the row there and the unit.
 TABLE = [
     (
@@ -29,6 +28,20 @@ TABLE = [
         "s",
     ),
     ("Rewriting 500 MiB", "cells", "rewriting 500 MiB", "s"),
+    (
+        "Making 500 MiB of new data, without unrun",
+        "cells",
+        "making 500 MiB of new data without unrun",
+        "s",
+    ),
+    (
+        "Making 500 MiB of new data",
+        "cells",
+        "making 500 MiB of new data",
+        "s",
+    ),
+    ("A training loop, without unrun", "inside", "steps/s without unrun", "steps/s"),
+    ("A training loop", "inside", "steps/s", "steps/s"),
     ("`%unrun`", "undo", "%unrun", "s"),
     ("`%unrun` with 1 GiB of data", "undo", "%unrun with 1 GiB held", "s"),
     (
@@ -51,17 +64,31 @@ TABLE = [
         "the first cell after sleep",
         "s",
     ),
+    ("Memory that sleep gave back", "sleep", "MiB given back", "MiB"),
+    (
+        "Memory of 8 more kernels that read one array of 512 MiB",
+        "forks",
+        "MiB for 8 more, one array of 512 MiB",
+        "MiB",
+    ),
+    (
+        "Memory of 8 more kernels that read 512 MiB of Python objects",
+        "forks",
+        "MiB for 8 more, 512 MiB of Python objects",
+        "MiB",
+    ),
 ]
 
 
 def table(results: Path) -> str:
-    lines = ["| | Median | Slowest | Times |", "| --- | --- | --- | --- |"]
+    lines = ["| | Median | Worst | Times |", "| --- | --- | --- | --- |"]
     hosts = {}
     for what, bench, row, unit in TABLE:
         measured = json.loads((results / f"{bench}.json").read_text())
         hosts.setdefault(bench, measured["host"])
         samples = measured["rows"][row]
-        median, worst = statistics.median(samples), max(samples)
+        median = statistics.median(samples)
+        worst = max(samples) if unit == "s" else min(samples)
         lines.append(
             f"| {what} | {_said(median, unit)} | {_said(worst, unit)} | {len(samples)} |"
         )
@@ -78,16 +105,31 @@ def table(results: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def comparison(results: Path) -> str:
+    tools = {
+        name: json.loads((results / f"correct-{name.lower()}.json").read_text())
+        for name in ("unrun", "Kishu")
+    }
+    lines = [f"| | {' | '.join(tools)} |", "| --- | --- | --- |"]
+    for case in tools["unrun"]["rows"]:
+        right = [tool["rows"][case]["right"] for tool in tools.values()]
+        lines.append(f"| {case} | {' | '.join('yes' if r else 'no' for r in right)} |")
+    runs = (f"{name} in [this run]({t['host']['run']})" for name, t in tools.items())
+    return "\n".join([*lines, "", f"Every answer: {', '.join(runs)}."]) + "\n"
+
+
 def _said(value: float, unit: str) -> str:
     return f"{value:.{0 if value >= 100 else 1 if value >= 10 else 2}f} {unit}"
 
 
 def fill(page: str, results: Path) -> str:
-    start, end = MARKS
-    if start not in page or end not in page:
-        raise ValueError(f"the page has no {start.strip()} and {end}")
-    before, rest = page.split(start, 1)
-    return before + start + table(results) + end + rest.split(end, 1)[1]
+    for name, write in (("comparison", comparison), ("numbers", table)):
+        start, end = f"<!-- {name} -->\n", f"<!-- /{name} -->"
+        if start not in page or end not in page:
+            raise ValueError(f"the page has no {start.strip()} and {end}")
+        before, rest = page.split(start, 1)
+        page = before + start + write(results) + end + rest.split(end, 1)[1]
+    return page
 
 
 def main():

@@ -1,0 +1,33 @@
+{
+  "about": "What more kernels from one point cost, once each has read all of its data.",
+  "host": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpus": 4,
+    "memory_gib": 15.6,
+    "nested": true,
+    "kernel": "7.0.0-1024-azure",
+    "virtax": "0.1.26",
+    "commit": "93134630fe69910560ce7b13d5b409b676aaba2e",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52526347394"
+  },
+  "rows": {
+    "MiB for 1 more, one array of 512 MiB": [
+      24
+    ],
+    "MiB for 4 more, one array of 512 MiB": [
+      125
+    ],
+    "MiB for 8 more, one array of 512 MiB": [
+      326
+    ],
+    "MiB for 1 more, 512 MiB of Python objects": [
+      270
+    ],
+    "MiB for 4 more, 512 MiB of Python objects": [
+      1980
+    ],
+    "MiB for 8 more, 512 MiB of Python objects": [
+      4321
+    ]
+  }
+}

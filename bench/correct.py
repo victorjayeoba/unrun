@@ -188,10 +188,8 @@ def main():
     name = sys.argv[1]
     tool, rows = {"unrun": Unrun, "kishu": Kishu}[name](), {}
     for what, before, cell, question, right in CASES:
-        try:
-            got = answer(tool, before, cell, question)
-        except Exception as error:
-            got = f"{type(error).__name__}: {error}"[:300]
+        # An error in here is no wrong answer, and ends the run without a result.
+        got = answer(tool, before, cell, question)
         rows[what] = {"right": got == right, "got": got}
         print(what, rows[what], flush=True)
     result = {"about": f"undo with {name}", "host": host(), "rows": rows}

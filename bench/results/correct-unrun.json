@@ -1,0 +1,55 @@
+{
+  "about": "undo with unrun",
+  "host": {
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "cpus": 4,
+    "memory_gib": 15.3,
+    "nested": true,
+    "kernel": "7.0.0-1021-aws",
+    "virtax": "0.1.26",
+    "commit": "93134630fe69910560ce7b13d5b409b676aaba2e",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52526347394"
+  },
+  "rows": {
+    "A list": {
+      "right": true,
+      "got": "[1, 2]"
+    },
+    "A half-used generator": {
+      "right": true,
+      "got": "1"
+    },
+    "The next random number": {
+      "right": true,
+      "got": "0.758"
+    },
+    "An environment variable": {
+      "right": true,
+      "got": "'a'"
+    },
+    "An open file": {
+      "right": true,
+      "got": "False"
+    },
+    "A file on the disk": {
+      "right": true,
+      "got": "'kept'"
+    },
+    "A database in memory": {
+      "right": true,
+      "got": "[(1,)]"
+    },
+    "A thread that still runs": {
+      "right": true,
+      "got": "True"
+    },
+    "A cell that still runs": {
+      "right": true,
+      "got": "1"
+    },
+    "A kernel that died": {
+      "right": true,
+      "got": "7"
+    }
+  }
+}

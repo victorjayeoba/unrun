@@ -65,12 +65,12 @@ def boot(name, memory):
     return machine
 
 
-def launch_kernel(machine):
+def launch_kernel(machine, options=""):
     info = CONNECTION | {f"{name}_port": port for name, port in PORTS.items()}
     client.fs.write(machine, "/run/unrun/connection.json", json.dumps(info).encode())
     script = (
         "echo $$ > /run/unrun/pid; "
-        "exec python -m ipykernel_launcher -f /run/unrun/connection.json"
+        f"exec python -m ipykernel_launcher -f /run/unrun/connection.json {options}"
     )
     client.inside.exec(machine, ["sh", "-c", script], keep=True, as_="kernel").close()
     # A client that connects before the kernel listens takes it for dead.

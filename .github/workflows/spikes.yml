@@ -5,7 +5,7 @@ on:
     inputs:
       spikes:
         description: Spikes to run, each on a runner of its own
-        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b", "s12a", "s12b", "s13", "s14", "s15", "s16"]'
+        default: '["s1", "s2", "s3", "s4", "s5a", "s5b", "s6", "s7a", "s7b", "s7c", "s8", "s9", "s10", "s11a", "s11b", "s12a", "s12b", "s13", "s14", "s15", "s16a", "s16b", "s17a", "s17b", "s18a", "s18b", "s19a", "s19b", "s20", "s21", "s22"]'
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax
         with:
-          put_away: ${{ contains(fromJSON('["s2", "s13"]'), matrix.spike) && '8GiB' || '4GiB' }}
+          put_away: ${{ contains(fromJSON('["s2", "s13", "s18a", "s18b"]'), matrix.spike) && '8GiB' || '4GiB' }}
       - name: Run
         run: |
           source .virtax/env

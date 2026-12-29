@@ -1,0 +1,55 @@
+{
+  "about": "undo with kishu",
+  "host": {
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpus": 4,
+    "memory_gib": 15.6,
+    "nested": true,
+    "kernel": "7.0.0-1024-azure",
+    "virtax": "0.1.26",
+    "commit": "93134630fe69910560ce7b13d5b409b676aaba2e",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52526347394"
+  },
+  "rows": {
+    "A list": {
+      "right": true,
+      "got": "[1, 2]"
+    },
+    "A half-used generator": {
+      "right": true,
+      "got": "1"
+    },
+    "The next random number": {
+      "right": false,
+      "got": "0.486"
+    },
+    "An environment variable": {
+      "right": false,
+      "got": "'b'"
+    },
+    "An open file": {
+      "right": true,
+      "got": "False"
+    },
+    "A file on the disk": {
+      "right": false,
+      "got": "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/unrun-file'"
+    },
+    "A database in memory": {
+      "right": true,
+      "got": "[(1,)]"
+    },
+    "A thread that still runs": {
+      "right": false,
+      "got": "False"
+    },
+    "A cell that still runs": {
+      "right": true,
+      "got": "1"
+    },
+    "A kernel that died": {
+      "right": true,
+      "got": "7"
+    }
+  }
+}

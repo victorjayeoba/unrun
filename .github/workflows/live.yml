@@ -20,6 +20,7 @@ jobs:
       - run: python3 -m venv .venv
       - run: .venv/bin/pip install -q -e . --group dev
       - run: .venv/bin/pytest -v -n 3
+      - run: python3 bench/table.py --check
 
   virtax:
     runs-on: ubuntu-26.04

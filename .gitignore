@@ -2,5 +2,4 @@
 __pycache__/
 .virtax/
 .superpowers/
-results/spikes/
-results/
+/results/

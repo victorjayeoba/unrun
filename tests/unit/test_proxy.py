@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import threading
 import time
 
 import pytest
@@ -282,7 +284,12 @@ def test_unsigned_messages_are_dropped(client, proxy, fake):
         for code in ("%unrun", "a = 2"):
             request = stranger.msg("execute_request", {"code": code})
             shell.send_multipart(stranger.serialize(request))
-        time.sleep(0.5)
+        with context.socket(zmq.DEALER) as control:
+            control.linger = 1000
+            control.connect(proxy.listen["control"])
+            request = stranger.msg("shutdown_request", {"restart": False})
+            control.send_multipart(stranger.serialize(request))
+            time.sleep(0.5)
     assert run(client, "a") == "1"
     assert "start_from" not in fake.names()
 
@@ -382,6 +389,28 @@ def test_a_shutdown_request_is_answered(client):
     reply = client.shutdown(restart=True, reply=True, timeout=5)
     assert reply["msg_type"] == "shutdown_reply"
     assert reply["content"] == {"status": "ok", "restart": True}
+
+
+def test_the_proxy_ends_after_the_calls_that_make_something(fake, tree):
+    """What virtax is still making cannot be removed yet."""
+    proxy = Proxy(fake, tree, b"k", free_endpoints(), kernel="k")
+    left = []
+
+    def serve():
+        asyncio.new_event_loop().run_until_complete(proxy.run())
+        left.extend(fake.machines())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    client = connect_client(proxy.listen, key="k")
+    run(client, "a = 1")
+    fake.start_delay = 1
+    start(client, "%unrun")
+    time.sleep(0.2)
+    client.shutdown()
+    thread.join(5)
+    client.stop_channels()
+    assert len(left) == 2
 
 
 def test_the_proxy_ends_when_it_is_told_to_shut_down(client, proxy):

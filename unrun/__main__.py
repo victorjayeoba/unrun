@@ -41,9 +41,10 @@ async def _serve(proxy: Proxy) -> None:
     serving = asyncio.create_task(proxy.run())
     while not serving.done():
         if os.getppid() != jupyter:
-            return
+            serving.cancel()
         await asyncio.wait([serving], timeout=1)
-    serving.result()
+    if not serving.cancelled():
+        serving.result()
 
 
 if __name__ == "__main__":

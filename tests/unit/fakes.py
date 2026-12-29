@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 from helpers import wait_until_listening
 from jupyter_client.connect import write_connection_file
@@ -49,7 +50,8 @@ class FakeMachines:
     def create_kernel(self, name, key):
         self._called("create_kernel", name, key)
         time.sleep(self.start_delay)
-        return self._launch(name, key)
+        self._key = key
+        return self._launch(name)
 
     def capture(self, machine, name):
         self._called("capture", machine, name)
@@ -64,18 +66,17 @@ class FakeMachines:
     def start_from(self, point, name):
         self._called("start_from", point, name)
         time.sleep(self.start_delay)
-        kernel = name.rsplit("-", 1)[0]
-        return self._launch(name, self._info(self._machines_of(kernel)[0])["key"])
+        return self._launch(name)
 
     def connect(self, machine):
         self._called("connect", machine)
-        info = self._info(machine)
+        info = json.loads((self._folder / f"{machine}.json").read_text())
         return {name: f"tcp://127.0.0.1:{info[f'{name}_port']}" for name in PORTS}
 
     def remove(self, machine):
         self._called("remove", machine)
         self._kill(machine)
-        (self._folder / f"{machine}.json").unlink()
+        (self._folder / f"{machine}.json").unlink(missing_ok=True)
 
     def remove_point(self, point):
         self._called("remove_point", point)
@@ -84,9 +85,6 @@ class FakeMachines:
         self._called("remove_kernel", name)
         for machine in self._machines_of(name):
             self.remove(machine)
-
-    def _info(self, machine):
-        return json.loads((self._folder / f"{machine}.json").read_text())
 
     def _machines_of(self, kernel):
         names = {m: (self._folder / f"{m}.name").read_text() for m in self.machines()}
@@ -98,12 +96,12 @@ class FakeMachines:
             self.fail_next.remove(name)
             raise VmError(f"{name} failed")
 
-    def _launch(self, name, key):
+    def _launch(self, name):
         taken = self.machines()
         machine = next(m for n in self._ids if (m := f"m{n}") not in taken)
         file = str(self._folder / f"{machine}.json")
         (self._folder / f"{machine}.name").write_text(name)
-        _, info = write_connection_file(file, key=key.encode())
+        _, info = write_connection_file(file, key=self._key.encode())
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
             [sys.executable, "-m", "ipykernel_launcher", "-f", file],
@@ -119,7 +117,7 @@ class FakeMachines:
 
     def _kill(self, machine):
         pid = self._folder / f"{machine}.pid"
-        if pid.exists():
+        with suppress(FileNotFoundError, ProcessLookupError):
             os.kill(int(pid.read_text()), signal.SIGKILL)
             pid.unlink()
         if process := self._processes.pop(machine, None):

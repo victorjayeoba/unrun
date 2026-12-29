@@ -26,6 +26,8 @@ Pick **Python 3 (unrun)** in the launcher. The first start on a cluster builds t
 
 The kernel sees the disk of its machine, not the folder your notebook is in. Download data in a cell, and undo covers those files too.
 
+Jupyter itself can run on Linux or macOS, not on Windows.
+
 ## Measurements
 
 `spikes/` measures what virtax points can and cannot do for a live Python kernel. The results are in [docs/spike-results.md](docs/spike-results.md).

@@ -108,6 +108,15 @@ def test_two_restarts_at_once_leave_one_kernel(manager_and_fake):
     assert len(fake.machines()) == 1
 
 
+def test_a_cleanup_ends_what_another_restart_has_started(manager_and_fake):
+    manager, fake = manager_and_fake
+    manager.start_kernel()
+    connect(manager)
+    asyncio.run(manager.provisioner.cleanup(restart=True))
+    assert not manager.is_alive()
+    assert fake.machines() == []
+
+
 def test_jupyters_stop_button_stops_the_cell(manager_and_fake):
     manager, _ = manager_and_fake
     manager.start_kernel()
@@ -138,7 +147,8 @@ def test_stopping_a_kernel_that_is_still_starting(manager_and_fake, monkeypatch)
     time.sleep(1)
     began = time.monotonic()
     manager.shutdown_kernel()
-    assert time.monotonic() - began < 2
+    # Jupyter gives it 2.5 s to stop by itself.
+    assert time.monotonic() - began < 2.5
     assert "remove_kernel" in fake.names()
 
 

@@ -1,8 +1,10 @@
 import asyncio
+import concurrent.futures
 import logging
 import time
 import uuid
 from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 import zmq
@@ -33,6 +35,8 @@ KERNEL_INFO = {
 START_LIMIT = 60
 # Seconds between a cell's reply and its idle status before the other counts as lost.
 LAST_WORD = 5
+# Seconds the end waits for what virtax is making. Jupyter ends the proxy after 2.5.
+MAKE_LIMIT = 2
 
 LAB_SOCKETS = {
     "shell": zmq.ROUTER,
@@ -103,12 +107,14 @@ class Proxy:
         self._running: Cell | None = None
         self._waiting: deque[tuple[wire.Msg, list[bytes]]] = deque()
         self._settling: dict[str, asyncio.Task] = {}
+        self._making: set[Future] = set()
         self._warning = ""
 
     async def run(self) -> None:
         self._news = asyncio.Event()
         self._connected = asyncio.Event()
         self._context = zmq.asyncio.Context()
+        self._makers = ThreadPoolExecutor()
         try:
             self._lab = self._sockets(LAB_SOCKETS)
             for channel, socket in self._lab.items():
@@ -120,7 +126,7 @@ class Proxy:
                 self._tasks.create_task(self._to_kernel("control"))
                 self._tasks.create_task(self._to_kernel("stdin"))
                 try:
-                    self._machine = await self._vm(
+                    self._machine = await self._make(
                         self._machines.create_kernel, self._name, self._key.decode()
                     )
                     connection = await self._connect(self._machine)
@@ -135,6 +141,8 @@ class Proxy:
             pass
         finally:
             self._context.destroy(linger=100)
+            # What is still being made could not be found and removed.
+            concurrent.futures.wait(self._making, timeout=MAKE_LIMIT)
 
     async def _explain(self, error: VmError) -> None:
         """Says under each cell why there is no kernel, until Jupyter stops this one."""
@@ -228,7 +236,7 @@ class Proxy:
         cell, at = self._done_cell, time.time()
         name = f"{self._name}-{self._branch}-c{cell}"
         try:
-            point = await self._vm(self._machines.capture, self._machine, name)
+            point = await self._make(self._machines.capture, self._machine, name)
         except VmError as error:
             self._warning = f"unrun has no point after cell {cell}: {error}\n"
             return
@@ -293,7 +301,7 @@ class Proxy:
 
     async def _start_from(self, point: Point) -> str:
         name = f"{self._name}-{self._branch}"
-        start = self._vm(self._machines.start_from, point.id, name)
+        start = self._make(self._machines.start_from, point.id, name)
         starting = self._tasks.create_task(_outcome(start))
         done, _ = await asyncio.wait([starting], timeout=START_LIMIT)
         if not done:
@@ -326,6 +334,13 @@ class Proxy:
 
     async def _vm(self, call, *args):
         return await asyncio.to_thread(call, *args)
+
+    async def _make(self, call, *args) -> str:
+        """For calls that make something that will have to be removed."""
+        making = self._makers.submit(call, *args)
+        self._making.add(making)
+        making.add_done_callback(self._making.discard)
+        return await asyncio.wrap_future(making)
 
     # Commands, answered in the kernel's place
 

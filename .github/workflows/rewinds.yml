@@ -4,7 +4,11 @@ on:
   # 1,000 take 20 servers half an hour, so not on every push.
   push:
     branches: [rewinds]
-    paths: [bench/rewinds.py, bench/work.py, .github/workflows/rewinds.yml]
+    paths:
+      - unrun/**
+      - bench/rewinds.py
+      - bench/work.py
+      - .github/workflows/rewinds.yml
   workflow_dispatch:
 
 permissions:
@@ -16,12 +20,15 @@ concurrency:
 
 jobs:
   rewinds:
-    name: seed ${{ matrix.seed }}
+    name: ${{ matrix.name }} ${{ matrix.seed }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        name: [rewinds]
+        times: [50]
+        in_one: [25]
         seed:
           [
             1,
@@ -45,6 +52,11 @@ jobs:
             19,
             20,
           ]
+        include:
+          # One notebook, until there is no room for points inside its cells.
+          - { name: one-notebook, times: 60, in_one: 60, seed: 21 }
+          - { name: one-notebook, times: 60, in_one: 60, seed: 22 }
+          - { name: one-notebook, times: 60, in_one: 60, seed: 23 }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax
@@ -56,12 +68,12 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q -e .
           source .virtax/env
-          .venv/bin/python bench/rewinds.py 50 ${{ matrix.seed }}
+          .venv/bin/python bench/rewinds.py ${{ matrix.name }} ${{ matrix.times }} ${{ matrix.in_one }} ${{ matrix.seed }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rewinds-${{ matrix.seed }}
-          path: bench/results/rewinds/
+          name: ${{ matrix.name }}-${{ matrix.seed }}
+          path: bench/results/${{ matrix.name }}/
       - name: What virtax logged
         if: failure()
         run: |

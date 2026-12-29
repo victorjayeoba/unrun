@@ -1,5 +1,5 @@
-"""Goes back into cells on real virtax, again and again in one notebook, and compares
-all that the cell had made with what it should be. Usage: bench/rewinds.py TIMES SEED"""
+"""Goes back into cells on real virtax, again and again, and compares all that the cell
+had made with what it should be. Usage: bench/rewinds.py NAME TIMES IN_ONE_NOTEBOOK SEED"""
 
 import json
 import random
@@ -93,7 +93,10 @@ def rewind(client, end, seed, rounds, chance):
         age, moment = 6, time.time()
         took, answer = seconds(run, client, f"%unrun {age}s", 60)
     asked = time.time() - took
-    assert "inside cell" in answer, answer
+    if "inside cell" not in answer:
+        # All of the cell is gone, and the next one goes on without it.
+        rounds.pop()
+        raise AssertionError(answer)
     shown = run(client, ASK, 60)
     assert shown.endswith("}"), f"{answer}, and then: {shown[-300:]}"
     said = json.loads(shown.splitlines()[-1])
@@ -111,34 +114,34 @@ def rewind(client, end, seed, rounds, chance):
     }
 
 
-def rewinds(times, seed):
-    """Whatever goes wrong counts as a wrong one, and the next has a new notebook."""
-    chance, done = random.Random(seed), 0
-    while done < times:
+def rewinds(times, in_one, seed):
+    """Whatever goes wrong counts as a wrong one, and the notebook stays the same."""
+    chance = random.Random(seed)
+    for first in range(1, times + 1, in_one):
         with notebook() as client:
             run(client, Path(work.__file__).read_text() + "\nrounds = []")
-            rounds, wrong = [], None
-            while done < times and not wrong:
-                done += 1
+            rounds = []
+            for number in range(first, min(first + in_one, times + 1)):
                 [end] = chance.choices([*ENDS], [often for _, often in ENDS.values()])
-                line = {"number": done, "the cell": end}
+                line = {"number": number, "the cell": end}
                 try:
-                    line |= rewind(client, end, seed * 1000 + done, rounds, chance)
+                    line |= rewind(client, end, seed * 1000 + number, rounds, chance)
                 except Exception as error:
                     line["wrong"] = f"{type(error).__name__}: {error}"
-                wrong = line["wrong"]
                 yield line
 
 
 def main():
-    times, seed = map(int, sys.argv[1:])
-    file = RESULTS / f"rewinds/{seed}.jsonl"
+    name, *numbers = sys.argv[1:]
+    times, in_one, seed = map(int, numbers)
+    file = RESULTS / f"{name}/{seed}.jsonl"
     file.parent.mkdir(parents=True, exist_ok=True)
     wrong = 0
     with file.open("w") as results:
         # With how many there should be, so that missing ones are not overlooked.
-        print(json.dumps({"times": times, "host": host()}), file=results, flush=True)
-        for line in rewinds(times, seed):
+        head = {"times": times, "in one notebook": in_one, "host": host()}
+        print(json.dumps(head), file=results, flush=True)
+        for line in rewinds(times, in_one, seed):
             wrong += bool(line["wrong"])
             print(json.dumps(line), file=results, flush=True)
             print(line, flush=True)

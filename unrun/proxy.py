@@ -121,7 +121,8 @@ class Cell:
     # seconds lie between two.
     due: float | None = None
     every: float = 0.0
-    # What the pool held before the first of those that are there now.
+    # What the pool held before the first of those that are there now. None when that was
+    # too much for any.
     pool_before: float | None = None
 
     @property
@@ -499,6 +500,9 @@ class Proxy:
             log.warning("could not tell how much the points hold: %s", error)
             return False
         self._floor = min(self._floor, used)
+        if self._running and used <= POOL_SHARE:
+            # Settled for all of the cell, whose own first points can take it past that.
+            self._running.pool_before = used
         return used > POOL_SHARE and used - self._floor > self._fair_share()
 
     def _fair_share(self) -> float:
@@ -558,12 +562,14 @@ class Proxy:
 
     async def _capture(self, kind: str) -> Point:
         if kind == "mid":
-            cell, at = self._last_cell, time.time()
+            cell, at = self._last_cell, None
             name = f"{self._name}-{self._branch}-c{cell}-mid"
         else:
             cell, at = self._done_cell, self._moment
             name = f"{self._name}-{self._branch}-c{cell}"
         made = await self._make(self._machines.capture, self._machine, name)
+        # Only now, so that a point inside a cell is never newer than it says.
+        at = at or time.time()
         point = Point(made, self._branch, kind, cell, at)
         self._tree.add(point)
         self._settling[made] = self._tasks.create_task(self._settle(made, point))

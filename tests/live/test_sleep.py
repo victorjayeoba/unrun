@@ -7,6 +7,7 @@ from unrun.tree import Tree
 
 HOLD = """
 import numpy as np
+data = None
 data = np.random.default_rng(0).integers(0, 200, size=2**30, dtype=np.uint8)
 turns = iter(range(10)); next(turns)
 first = int(data[0])
@@ -25,7 +26,7 @@ def test_an_idle_kernel_gives_its_memory_back(machines, cluster):
     with running(proxy):
         client = connect_client(listen, key="k")
         for _ in range(2):
-            run(client, HOLD, timeout=60)
+            assert run(client, HOLD, timeout=60) == ""
             awake = available()
             deadline = time.monotonic() + 240
             while cluster.machine.get(proxy._machine).phase != "hibernated":

@@ -153,6 +153,7 @@ def test_a_branch_after_a_long_cell_drops_the_points_inside_it(
     proxy.mid_cell_every = 0.2
     run(client, SHORT)
     assert any(p.kind == "mid" for p in tree.points("main"))
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
     before = len(captures(fake))
     run(client, "%branch try")
     assert captures(fake)[before:] == ["k-main-c1"]

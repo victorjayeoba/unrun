@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 
 import virtax
@@ -690,6 +691,21 @@ def s14():
     return rows
 
 
+@contextmanager
+def profile(name):
+    """Where the host spends its time, if it has perf."""
+    file = RESULTS / f"{name}.perf"
+    record = ["sudo", "perf", "record", "-q", "-a", "-g", "-F", "499", "-o", file]
+    perf = subprocess.Popen([*record, "--", "sleep", "10"])
+    yield
+    perf.wait()
+    for options in (["--no-children", "-g", "none"], ["--children", "-g", "none"]):
+        report = ["sudo", "perf", "report", "-i", file, "--stdio", *options]
+        out = subprocess.run(report, capture_output=True, text=True).stdout
+        lines = [line for line in out.splitlines() if line and line[0] != "#"]
+        print("\n".join(["", *lines[:45]]), flush=True)
+
+
 def s15():
     """What makes a cell that rewrites 700 MiB slow after a point."""
     machine, kernel = kernel_machine("s15", 2 * GIB)
@@ -699,16 +715,12 @@ def s15():
     rows = []
 
     def cell(after, kind):
-        cpu = cpu_seconds()
         inside, outside = timed(run, kernel, clock.format(cells[kind]))
-        used = {name: s - cpu.get(name, 0) for name, s in cpu_seconds().items()}
-        busiest = sorted(used.items(), key=lambda item: -item[1])[:4]
         row = {
             "after": after,
             "cell": kind,
             "inside_s": round(float(inside), 2),
             "outside_s": round(outside / 1000, 2),
-            "host_cpu_s": {name: round(s, 1) for name, s in busiest},
         }
         print(row, flush=True)
         rows.append(row)
@@ -724,7 +736,10 @@ def s15():
 
     for kind in ("write", "write", "read", "new"):
         cell("no point", kind)
-    for n in range(3):
+    point("s15-profile", True)
+    with profile("s15"):
+        cell("a stored point", "write")
+    for n in range(2):
         point(f"s15-{n}-stored", True)
         cell("a stored point", "write")
         cell("the cell before", "write")
@@ -739,16 +754,6 @@ def s15():
         cell("a stored point", "new")
         cell("the cell before", "new")
     return rows
-
-
-def cpu_seconds():
-    """What every program on the host has used so far, by its name."""
-    out = subprocess.run(["ps", "-eo", "comm=,cputimes="], capture_output=True)
-    seconds = {}
-    for line in out.stdout.decode().splitlines():
-        name, used = line.rsplit(None, 1)
-        seconds[name] = seconds.get(name, 0) + int(used)
-    return seconds
 
 
 SPIKES = {

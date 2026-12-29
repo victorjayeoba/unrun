@@ -27,6 +27,7 @@ jobs:
       - name: Run
         run: |
           source .virtax/env
+          [ "${{ matrix.spike }}" != s15 ] || sudo apt-get install -y -qq linux-tools-$(uname -r) || true
           python3 -m venv .venv
           .venv/bin/pip install -q -r requirements-spikes.txt
           .venv/bin/python spikes/run.py ${{ matrix.spike }}

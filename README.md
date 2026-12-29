@@ -34,11 +34,11 @@ Your training loop has run for ten minutes and the loss has just turned into `na
 
 - While a cell runs there is a snapshot every 10 seconds. You land on the newest one that is old enough, and the answer says how far back that was.
 - The loop does not go on from there. It is stopped, and you have its variables.
-- The snapshots inside a cell stay until you run the next one. Once they take more than a quarter of the server's memory they are dropped, and from then on they come half as often.
+- The snapshots inside a cell stay until you run the next one. Once they take more than a quarter of the server's memory they are dropped, and from then on they come half as often. There are none while all snapshots together hold more than half of it.
 
 What it cannot do:
 
-- The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. A step can be half done, as with the stop button.
+- The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. A step can be half done, as with the stop button, and code that saves something when it is stopped has 5 seconds for it.
 - The clock of the machine does not go back. Code that measures how long it has been running sees a jump.
 - There is no snapshot while one long call into C code holds Python, because such a kernel could not be stopped either.
 

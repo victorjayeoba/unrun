@@ -75,6 +75,12 @@ def test_a_failed_cell_stops_the_cells_sent_after_it(client):
     after = start(client, "ran = True")
     assert reply_for(client, failed)["status"] == "error"
     assert reply_for(client, after)["status"] == "aborted"
+
+
+def test_silent_code_that_fails_aborts_nothing(client):
+    client.execute("import time; time.sleep(0.5); 1 / 0", silent=True)
+    after = start(client, "1 + 1")
+    assert reply_for(client, after)["status"] == "ok"
     assert run(client, "'ran' in globals()") == "False"
 
 

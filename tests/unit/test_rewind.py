@@ -6,6 +6,7 @@ from helpers import connect_client, reply_for, run, start
 from test_proxy import SLEEP, eventually, outputs
 
 from unrun import proxy as proxy_module
+from unrun.vm import VmError
 
 COUNT = "import time\nwhile True:\n    print('from the past'); time.sleep(0.01)"
 STUBBORN = """
@@ -19,10 +20,18 @@ while True:
 DEAF_ONCE = """
 import time
 try:
-    while True:
-        print('on'); time.sleep(0.01)
+    print('on'); time.sleep(300)
 except KeyboardInterrupt:
     time.sleep(300)
+"""
+SAVES = """
+import time
+try:
+    print('on'); time.sleep(300)
+except KeyboardInterrupt:
+    with open(FILE, 'w') as file:
+        for n in range(10):
+            time.sleep(0.3); file.write(str(n))
 """
 
 
@@ -189,34 +198,134 @@ def test_a_cell_sent_after_a_failure_runs(client, fake, tree):
 def test_they_all_go_when_they_take_too_much_room(client, fake, tree):
     cell = start(client, SLEEP)
     eventually(lambda: len(inside(tree)) >= 3)
-    before = {p.id for p in inside(tree)}
-    fake.used, fake.used_once_merged = 0.3, 0.2
-    eventually(lambda: "merge" in fake.names())
-    assert set(removed(fake)) >= before
-    points = 1 + len(removed(fake))
-    assert ("merge", "m1", points) in fake.calls
+    before = [p.id for p in tree.points("main")]
+    fake.used = 0.3
+    eventually(lambda: captures(fake).count("k-main-merge") == 8 - len(before))
+    fake.used = 0.2
+    assert set(before[1:]) <= set(removed(fake))
     # What is in use now is where the next count starts, so they are taken again.
     eventually(lambda: len(inside(tree)) >= 1)
     fake.used = 0.4
     eventually(lambda: len(inside(tree)) >= 2)
     first, second = inside(tree)[:2]
     assert second.at - first.at >= 0.35
+    # The points that were only taken for virtax to merge are gone too.
+    assert len(removed(fake)) == 7
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     reply_for(client, cell)
 
 
-def test_none_are_taken_any_more_when_their_room_does_not_come_back(client, fake, tree):
+def test_unrun_does_not_wait_until_the_room_is_back(client, fake, tree):
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    fake.settle_delay, fake.used = 6, 0.3
+    eventually(lambda: "k-main-merge" in captures(fake))
+    asked = time.monotonic()
+    run(client, "%unrun")
+    assert time.monotonic() - asked < 4
+
+
+def test_none_are_taken_while_the_server_is_half_full(client, fake, tree):
+    fake.used = 0.6
     cell = start(client, SLEEP)
-    eventually(lambda: len(inside(tree)) >= 1)
-    fake.used = fake.used_once_merged = 0.3
-    eventually(lambda: "merge" in fake.names())
-    taken = fake.names().count("capture")
-    time.sleep(1.5)
-    assert fake.names().count("capture") == taken
+    eventually(lambda: fake.names().count("pool_used") >= 2)
+    assert not inside(tree)
+    fake.used = 0.1
+    eventually(lambda: inside(tree))
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     reply_for(client, cell)
     said = run(client, "a = 1")
-    assert "inside cell 1" in said and "did not come back" in said
+    assert "inside cell 1" in said and "half" in said
+
+
+def test_silent_code_does_not_hold_up_a_command(client, tree):
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    silent = client.execute("1", silent=True)
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    assert reply_for(client, silent)["status"] == "ok"
+
+
+def test_cells_sent_after_unrun_run_when_the_cell_fails_meanwhile(client, fake, tree):
+    cell = start(client, "import time; time.sleep(1.5); 1 / 0")
+    eventually(lambda: len(inside(tree)) >= 3)
+    fake.start_delay = 2
+    undo, after = start(client, "%unrun"), start(client, "a = 1")
+    assert reply_for(client, cell)["ename"] == "ZeroDivisionError"
+    assert reply_for(client, undo)["status"] == "ok"
+    assert reply_for(client, after)["status"] == "ok"
+
+
+def test_unrun_sent_before_the_cell_failed_runs(client, fake, tree):
+    cell = start(client, "import time; time.sleep(1.5); 1 / 0")
+    eventually(lambda: len(inside(tree)) >= 2)
+    fake.capture_delay = 1.5
+    time.sleep(0.3)
+    tree_shown, undo, after = (start(client, c) for c in ("%tree", "%unrun", "a = 1"))
+    assert reply_for(client, cell)["ename"] == "ZeroDivisionError"
+    replies = [reply_for(client, sent)["status"] for sent in (tree_shown, undo, after)]
+    assert replies == ["ok", "ok", "ok"]
+
+
+def test_a_point_that_makes_room_is_taken_twice_if_need_be(client, fake):
+    run(client, "import time; time.sleep(1)")
+    run(client, "%tree")
+    fake.fail_next.add("capture")
+    assert run(client, "a = 1") == ""
+    assert run(client, "%unrun") == "back to before cell 2"
+
+
+def test_a_cell_says_that_the_point_before_it_is_missing(client, fake, monkeypatch):
+    run(client, "import time; time.sleep(1)")
+    run(client, "%tree")
+    capture, lost = fake.capture, []
+
+    def fail_twice(machine, name):
+        if len(lost) < 2:
+            lost.append(name)
+            raise VmError("the pool is full")
+        return capture(machine, name)
+
+    monkeypatch.setattr(fake, "capture", fail_twice)
+    assert "missed a point after cell 1" in run(client, "a = 1")
+    assert run(client, "a") == "1"
+
+
+def test_a_kernel_without_any_point_after_a_cell_goes_on(client, fake, tree):
+    run(client, "import time; time.sleep(1)")
+    run(client, "%tree")
+    for point in [p for p in tree.points("main") if p.kind == "cell"]:
+        tree.remove(point.id)
+    assert run(client, "1 + 1") == "2"
+
+
+def test_the_next_cell_does_not_wait_for_slow_storage(client, fake):
+    fake.settle_delay = 6
+    run(client, "import time; time.sleep(1)")
+    asked = time.monotonic()
+    assert run(client, "1 + 1") == "2"
+    assert time.monotonic() - asked < 4
+
+
+def test_a_cell_may_take_seconds_to_stop(client, fake, tree, tmp_path):
+    file = tmp_path / "saved"
+    fake.goes_on = SAVES.replace("FILE", repr(str(file)))
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    assert file.read_text() == "0123456789"
+
+
+def test_time_stands_still_for_a_dead_kernel(client, proxy, fake, tree, monkeypatch):
+    proxy.dead_after = 1.5
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    fake.kill_kernel()
+    assert "%unrun 10s" in reply_for(client, cell)["evalue"]
+    now = time.time
+    monkeypatch.setattr(proxy_module.time, "time", lambda: now() + 120)
+    assert "KernelDied" in run(client, "a = 1")
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
 
 
 def test_unrun_does_not_lose_much_more_than_it_was_asked_to(

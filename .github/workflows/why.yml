@@ -1,0 +1,21 @@
+name: why
+on:
+  push:
+    branches: [why]
+jobs:
+  why:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [asis, nofile, early]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+          source .virtax/env
+          .venv/bin/python why/room.py ${{ matrix.kind }}

@@ -504,8 +504,59 @@ def s10():
     return rows
 
 
+def rounds_of_points(keep_first):
+    """Three rounds of ten points in a cell that never stops, all dropped each time."""
+    machine, kernel = rewriting_kernel("s11", 200)
+    rows = []
+
+    def note(what):
+        totals = client.cluster.totals()
+        row = {
+            "after": what,
+            "available_mib": available_mib(),
+            "pool_used_mib": pool_used_mib(),
+            "virtax_says_memory_used_mib": totals.memory_used // 1024**2,
+            "virtax_says_pool_used_mib": totals.pool_used // 1024**2,
+        }
+        print(row, flush=True)
+        rows.append(row)
+
+    time.sleep(5)
+    note("start")
+    if keep_first:
+        first = capture(machine, "s11-first", 120)
+    for n in range(1, 4):
+        points = []
+        for m in range(10):
+            points.append(capture(machine, f"s11-{n}-{m}", 120))
+            time.sleep(1.5)
+        note(f"round {n}, ten points")
+        for point in points:
+            client.point.remove(point)
+        time.sleep(3)
+        note(f"round {n}, dropped 3 s ago")
+        time.sleep(7)
+        note(f"round {n}, dropped 10 s ago")
+    chunks = int(run(kernel, "chunks"))
+    if keep_first:
+        fork = start_from(first, "s11-look")
+        rows.append({"chunks": chunks, "in_first": int(run(attach(fork), "chunks"))})
+    return rows
+
+
+def s11a():
+    """Whether dropping points under load gives room back while an older one is kept."""
+    return rounds_of_points(keep_first=True)
+
+
+def s11b():
+    """The same with no older point kept."""
+    return rounds_of_points(keep_first=False)
+
+
 SPIKES = {
-    f.__name__: f for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9, s10)
+    f.__name__: f
+    for f in (s1, s2, s3, s4, s5a, s5b, s6, s7a, s7b, s7c, s8, s9, s10, s11a, s11b)
 }
 
 

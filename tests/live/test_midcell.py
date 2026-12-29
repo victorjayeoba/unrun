@@ -28,6 +28,18 @@ while True:
         END
     time.sleep(0.01)
 """
+# Dies a moment after its second point, and at once when it goes on from there.
+DIES_AGAIN = """
+import os, time
+numbers, until = [], float("inf")
+while True:
+    numbers.append(len(numbers))
+    if len(numbers) == 1500:
+        until = time.time() + 7
+    if time.time() > until:
+        os.kill(os.getpid(), 9)
+    time.sleep(0.01)
+"""
 
 
 def test_training_goes_back_to_before_the_loss_was_nan(client):
@@ -60,6 +72,16 @@ def test_a_kernel_killed_inside_a_cell_comes_back_inside_it(client):
     assert reply_for(client, cell, 60)["ename"] == "KernelDied"
     assert "inside cell 1" in timed_undo(client, "%unrun 10s")
     assert run(client, "800 < len(numbers) < 1400") == "True"
+
+
+def test_a_point_that_dies_again_is_passed_over_for_the_one_before(client, cluster):
+    assert reply_for(client, start(client, DIES_AGAIN), 60)["ename"] == "KernelDied"
+    names = [point.name for point in cluster.point.list()]
+    assert sum(name.endswith("-c1-mid") for name in names) == 2
+    began = time.perf_counter()
+    assert "inside cell 1" in run(client, "%unrun 10s", 90)
+    print(f"%unrun past a point that dies again: {time.perf_counter() - began:.0f} s")
+    assert run(client, "800 < len(numbers) < 1500") == "True"
 
 
 def test_the_next_cell_lets_go_of_the_points_inside_the_last(client, cluster):

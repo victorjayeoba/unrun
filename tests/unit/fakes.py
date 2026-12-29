@@ -27,6 +27,8 @@ class FakeMachines:
         self.fail_next = set()
         # What a kernel that `start_from` starts is in the middle of. It has to print.
         self.goes_on = ""
+        # Points of which the kernel dies again at once.
+        self.dying = set()
         self.used = 0.0
         self.is_busy = False
         self._folder = folder
@@ -76,7 +78,9 @@ class FakeMachines:
         self._called("start_from", point, name)
         time.sleep(self.start_delay)
         machine = self._launch(name)
-        if self.goes_on:
+        if point in self.dying:
+            self._kill(machine)
+        elif self.goes_on:
             client = BlockingKernelClient()
             client.load_connection_file(str(self._folder / f"{machine}.json"))
             client.start_channels()

@@ -210,6 +210,21 @@ def die_in_a_long_cell(client, proxy, fake, tree, branch, points=3):
     assert reply_for(client, cell)["ename"] == "KernelDied"
 
 
+def test_a_dead_branch_whose_last_point_dies_again_goes_back_to_a_cell(
+    client, proxy, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "KERNEL_LIMIT", 2)
+    run(client, "a = 1")
+    run(client, "%branch try")
+    run(client, "a = 2")
+    die_in_a_long_cell(client, proxy, fake, tree, "try")
+    fake.dying.add(tree.points("try")[-1].id)
+    run(client, "%switch main")
+    said = run(client, "%switch try")
+    assert said == "on branch try, after cell 2, because the kernel does not answer"
+    assert run(client, "1 + 1") == "2"
+
+
 def test_a_left_dead_branch_keeps_its_newest_point(
     client, proxy, fake, tree, monkeypatch
 ):

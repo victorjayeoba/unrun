@@ -35,6 +35,8 @@ KERNEL_INFO = {
 }
 # Seconds an undo may take to start its machine.
 START_LIMIT = 60
+# Seconds within which the kernel of a machine that was just started answers.
+KERNEL_LIMIT = 30
 # Seconds between a cell's reply and its idle status before the other counts as lost.
 LAST_WORD = 5
 # Seconds the end waits for what virtax is making. Jupyter ends the proxy after 2.5.
@@ -91,6 +93,10 @@ def _clocked(call, args):
 
 class _ShutDown(Exception):
     """Jupyter asked for it."""
+
+
+class DoesNotAnswer(VmError):
+    """The kernel of a machine that was just started."""
 
 
 class DoesNotStop(VmError):
@@ -592,18 +598,31 @@ class Proxy:
 
     async def _undo(self, command: magics.Command) -> str:
         if command.seconds is not None:
-            point, where = self._point_of_age(command.seconds)
-        else:
-            cell = command.cell or self._last_cell
-            point = self._tree.before_cell(self._branch, cell)
-            if not point:
-                missing = f"no point before cell {cell}" if cell else "nothing to undo"
-                if self._branch != self._tree.branches()[0]:
-                    missing += f" on branch {self._branch}"
-                raise ValueError(missing)
-            where = f"back to before cell {cell}"
+            return await self._go_back(command.seconds)
+        cell = command.cell or self._last_cell
+        point = self._tree.before_cell(self._branch, cell)
+        if not point:
+            missing = f"no point before cell {cell}" if cell else "nothing to undo"
+            if self._branch != self._tree.branches()[0]:
+                missing += f" on branch {self._branch}"
+            raise ValueError(missing)
+        where = f"back to before cell {cell}"
         await self._go_to(point, where, self._branch)
         return where
+
+    async def _go_back(self, age: float) -> str:
+        while True:
+            point, where = self._point_of_age(age)
+            try:
+                await self._go_to(point, where, self._branch)
+                return where
+            except DoesNotAnswer:
+                # A cell goes on from its point until it is stopped, and one that killed
+                # its kernel right after the point has done so again by then.
+                if not self._died or point.kind != "mid":
+                    raise
+            self._tree.remove(point.id)
+            await self._tidy(self._machines.remove_point, point.id)
 
     def _point_of_age(self, age: float) -> tuple[Point, str]:
         """The newest point at least that old. Time between cells does not count, for
@@ -662,9 +681,9 @@ class Proxy:
                 await self._save()
             try:
                 await self._go_to(points[-1], where, branch)
-            except DoesNotStop as error:
+            except (DoesNotStop, DoesNotAnswer) as error:
                 cells = [point for point in points if point.kind == "cell"]
-                if not cells:
+                if not cells or cells[-1] is points[-1]:
                     raise
                 where = f"on branch {branch}, {_after(cells[-1])}, because {error}"
                 await self._go_to(cells[-1], where, branch)
@@ -850,9 +869,9 @@ class Proxy:
         kernel["hb"].req_relaxed = kernel["hb"].req_correlate = 1
         for channel, socket in kernel.items():
             socket.connect(endpoints[channel])
-        failure = VmError("the kernel does not answer")
+        failure = DoesNotAnswer("the kernel does not answer")
         try:
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(KERNEL_LIMIT):
                 if in_cell:
                     # First of all, so that little of the cell runs again.
                     await self._ask(kernel, "control", "interrupt_request")

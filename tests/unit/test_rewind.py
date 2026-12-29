@@ -399,6 +399,37 @@ def test_a_dead_kernel_gets_no_points_and_can_go_back_inside(
     assert run(client, "1 + 1") == "2"
 
 
+def test_a_point_from_just_before_a_kernel_died_is_passed_over(
+    client, proxy, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "ANSWER_LIMIT", 0.3)
+    monkeypatch.setattr(proxy_module, "KERNEL_LIMIT", 2)
+    proxy.dead_after = 1.5
+    cell = start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    fake.kill_kernel()
+    assert reply_for(client, cell)["ename"] == "KernelDied"
+    *_, older, newest = inside(tree)
+    fake.dying.add(newest.id)
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    started = [args[0] for name, *args in fake.calls if name == "start_from"]
+    assert started == [newest.id, older.id]
+    assert run(client, "1 + 1") == "2"
+    eventually(lambda: newest.id in removed(fake))
+
+
+def test_a_cell_that_runs_is_not_given_up_for_an_older_point(
+    client, fake, tree, monkeypatch
+):
+    monkeypatch.setattr(proxy_module, "KERNEL_LIMIT", 2)
+    cell = start(client, "import time; time.sleep(6); print('done')")
+    eventually(lambda: len(inside(tree)) >= 3)
+    fake.dying |= {point.id for point in inside(tree)}
+    undo = start(client, "%unrun 0s")
+    assert "does not answer" in reply_for(client, undo)["evalue"]
+    assert reply_for(client, cell)["status"] == "ok"
+
+
 def test_a_kernel_that_died_after_a_long_cell_keeps_its_points(
     client, proxy, fake, tree, monkeypatch
 ):

@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [branch, lab, midcell, room, undo, vm]
+        tests: [branch, lab, midcell, room, sleep, undo, vm]
     steps:
       - uses: actions/checkout@v4
       - name: Host

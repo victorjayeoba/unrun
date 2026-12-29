@@ -60,3 +60,28 @@ def test_a_connection_lost_while_waiting_does_not_lose_the_point():
     machines._client = SimpleNamespace(point=SimpleNamespace(get=get))
     machines.settle("p1")
     assert not answers
+
+
+class Sleeper:
+    """The machines of a virtax client, which refuses to wake one that is awake."""
+
+    def __init__(self, wanted):
+        self.wanted, self.woken = wanted, 0
+
+    def get(self, machine):
+        return self
+
+    def wake(self, machine, wait):
+        if self.wanted != "hibernated":
+            failure = virtax.WrongPhase(phase=self.wanted, toward=None)
+            raise virtax.Conflict(failure, "the machine is not hibernated")
+        self.wanted, self.woken = "running", self.woken + 1
+        return virtax.Arrived(machine=SimpleNamespace(id=machine))
+
+
+@pytest.mark.parametrize("wanted, woken", [("hibernated", 1), ("running", 0)])
+def test_waking_is_fine_for_a_machine_that_did_not_fall_asleep(wanted, woken):
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    machines._client = SimpleNamespace(machine=Sleeper(wanted))
+    machines.wake("m1")
+    assert machines._client.machine.woken == woken

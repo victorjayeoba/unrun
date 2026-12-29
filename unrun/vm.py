@@ -18,6 +18,8 @@ BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
 LABEL = "unrun-kernel"
+# A machine in which nothing runs is at 0.0, and one busy thread makes it 1.0.
+BUSY_LOAD = 0.1
 # Every point leaves a layer in its machine's memory. virtax merges the layers of removed
 # points, and so gives their room back, once there are as many as this.
 LAYERS = 8
@@ -41,6 +43,7 @@ class Machines(Protocol):
     def start_from(self, point: str, name: str) -> str: ...
     def connect(self, machine: str) -> Endpoints: ...
     def pool_used(self) -> float: ...
+    def busy(self, machine: str) -> bool: ...
     def hibernate(self, machine: str) -> None: ...
     def wake(self, machine: str) -> None: ...
     def remove(self, machine: str) -> None: ...
@@ -162,12 +165,20 @@ class VirtaxMachines:
         return totals.pool_used * totals.workers / totals.memory
 
     @_vm_errors()
+    def busy(self, machine: str) -> bool:
+        """Whether something in it has been computing during the last minute."""
+        load = self._sh(machine, "cat /proc/loadavg", timeout=10)
+        return float(load.split()[0]) > BUSY_LOAD
+
+    @_vm_errors()
     def hibernate(self, machine: str) -> None:
         _arrived(self._client.machine.hibernate(machine, wait=True))
 
     @_vm_errors()
     def wake(self, machine: str) -> None:
-        _arrived(self._client.machine.wake(machine, wait=True))
+        # One that did not fall asleep refuses to be woken.
+        if self._client.machine.get(machine).wanted == "hibernated":
+            _arrived(self._client.machine.wake(machine, wait=True))
 
     @_vm_errors()
     def remove(self, machine: str) -> None:
@@ -227,7 +238,7 @@ class VirtaxMachines:
         listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
         self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)
 
-    def _sh(self, machine: str, script: str, timeout: float = 300) -> None:
+    def _sh(self, machine: str, script: str, timeout: float = 300) -> str:
         out = bytearray()
         command = self._client.inside.exec(
             machine, ["sh", "-c", script], timeout=timedelta(seconds=timeout)
@@ -241,6 +252,7 @@ class VirtaxMachines:
                     raise VmError(f"{script[:40]!r} was killed by {event.signal}")
                 elif isinstance(event, virtax.Exited) and event.code:
                     raise VmError(out.decode()[-500:].strip() or f"exit {event.code}")
+        return out.decode()
 
     async def _listen(self, machine: str) -> Endpoints:
         self._tunnels = self._tunnels or virtax.AsyncClient()

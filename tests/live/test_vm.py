@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from helpers import connect_client, run
 
@@ -41,6 +43,7 @@ def test_a_sleeping_machine_wakes_with_its_memory(machines):
     run(connect_client(machines.connect(machine), key="k"), "x = 41")
     machines.hibernate(machine)
     machines.wake(machine)
+    machines.wake(machine)
     assert run(connect_client(machines.connect(machine), key="k"), "x + 1") == "42"
     machines.hibernate(machine)
     machines.remove(machine)
@@ -57,3 +60,18 @@ def test_a_command_that_runs_out_of_time_is_a_failure(machines):
     machine = machines.create_kernel("t-slow", key="k")
     with pytest.raises(VmError, match="killed"):
         machines._sh(machine, "sleep 30", timeout=1)
+
+
+def test_a_thread_keeps_a_machine_busy(machines):
+    machine = machines.create_kernel("t-busy", key="k")
+    client = connect_client(machines.connect(machine), key="k")
+    run(client, "import threading, time; stop = False")
+    run(client, "def work():\n    while not stop: pass")
+    run(client, "threading.Thread(target=work, daemon=True).start()")
+    time.sleep(20)
+    assert machines.busy(machine)
+    run(client, "stop = True")
+    deadline = time.monotonic() + 300
+    while machines.busy(machine):
+        assert time.monotonic() < deadline
+        time.sleep(5)

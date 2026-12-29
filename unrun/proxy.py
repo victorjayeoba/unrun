@@ -123,10 +123,12 @@ class Proxy:
         branch: str = "main",
         dead_after: float = 15.0,
         mid_cell_every: float = 10.0,
+        idle_after: float = 600.0,
     ):
         self.listen = listen
         self.dead_after = dead_after
         self.mid_cell_every = mid_cell_every
+        self.idle_after = idle_after
         self._machines = machines
         self._tree = tree
         self._key = key
@@ -222,7 +224,7 @@ class Proxy:
         await self._take_point("cell")
         while True:
             while not self._waiting:
-                await self._hear_news()
+                await self._rest()
             request, frames = self._waiting.popleft()
             if _is_ours(request):
                 await self._obey(request)
@@ -305,6 +307,55 @@ class Proxy:
         cell.over = cell.cut_off = True
         await self._fail(cell.request, ename, evalue)
         self._news.set()
+
+    # Sleep
+
+    async def _rest(self) -> None:
+        """Waits for something to do. The machine sleeps when there is nothing for long,
+        so that its memory is free for others."""
+        try:
+            async with asyncio.timeout(self.idle_after):
+                await self._hear_news()
+        except TimeoutError:
+            if await self._is_idle():
+                await self._sleep()
+
+    async def _is_idle(self) -> bool:
+        """A widget's callback keeps shell from answering, and a thread or a process that
+        a cell has started keeps the machine busy."""
+        if self._settling or not await self._answers("shell"):
+            return False
+        try:
+            return not await self._vm(self._machines.busy, self._machine)
+        except VmError as error:
+            log.warning("could not tell whether the machine is busy: %s", error)
+            return False
+
+    async def _sleep(self) -> None:
+        self._connected.clear()
+        if self._news.is_set():
+            # Something was asked of the kernel just now.
+            self._connected.set()
+            return
+        self._disconnect()
+        try:
+            await self._vm(self._machines.hibernate, self._machine)
+            await self._hear_news()
+        except VmError as error:
+            log.warning("the machine does not sleep: %s", error)
+        while error := await self._wake():
+            why = f"the kernel does not wake up: {error}. Run the cell again to retry"
+            while self._waiting:
+                await self._fail(self._waiting.popleft()[0], "UnrunError", why)
+            await self._hear_news()
+        self._connected.set()
+
+    async def _wake(self) -> VmError | None:
+        try:
+            await self._vm(self._machines.wake, self._machine)
+            self._kernel, self._kernel_tasks = await self._connect(self._machine)
+        except VmError as error:
+            return error
 
     # Points
 
@@ -770,9 +821,9 @@ class Proxy:
         await kernel[channel].send_multipart(wire.serialize(request, self._key))
         return request.header["msg_id"]
 
-    async def _answers(self) -> bool:
+    async def _answers(self, channel: str = "control") -> bool:
         self._answered.clear()
-        await self._ask(self._kernel, "control", "kernel_info_request")
+        await self._ask(self._kernel, channel, "kernel_info_request")
         try:
             async with asyncio.timeout(ANSWER_LIMIT):
                 await self._answered.wait()
@@ -791,6 +842,7 @@ class Proxy:
             self._tasks.create_task(self._forward(channel, frames))
 
     async def _forward(self, channel: str, frames: list[bytes]) -> None:
+        self._news.set()
         await self._connected.wait()
         await self._kernel[channel].send_multipart(frames)
 

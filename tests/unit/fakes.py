@@ -28,9 +28,11 @@ class FakeMachines:
         # What a kernel that `start_from` starts is in the middle of. It has to print.
         self.goes_on = ""
         self.used = 0.0
+        self.is_busy = False
         self._folder = folder
         self._folder.mkdir(exist_ok=True)
         self._processes = {}
+        self._asleep = set()
         self._ids = itertools.count(1)
 
     def names(self):
@@ -59,6 +61,7 @@ class FakeMachines:
 
     def capture(self, machine, name):
         self._called("capture", machine, name)
+        assert machine not in self._asleep
         time.sleep(self.capture_delay)
         return f"p{next(self._ids)}"
 
@@ -90,6 +93,20 @@ class FakeMachines:
         self._called("connect", machine)
         info = json.loads((self._folder / f"{machine}.json").read_text())
         return {name: f"tcp://127.0.0.1:{info[f'{name}_port']}" for name in PORTS}
+
+    def busy(self, machine):
+        self._called("busy", machine)
+        return self.is_busy
+
+    def hibernate(self, machine):
+        self._called("hibernate", machine)
+        self._signal(machine, signal.SIGSTOP)
+        self._asleep.add(machine)
+
+    def wake(self, machine):
+        self._called("wake", machine)
+        self._signal(machine, signal.SIGCONT)
+        self._asleep.discard(machine)
 
     def remove(self, machine):
         self._called("remove", machine)
@@ -133,10 +150,12 @@ class FakeMachines:
         wait_until_listening(info[f"{channel}_port"] for channel in PORTS)
         return machine
 
+    def _signal(self, machine, number):
+        os.kill(int((self._folder / f"{machine}.pid").read_text()), number)
+
     def _kill(self, machine):
-        pid = self._folder / f"{machine}.pid"
         with suppress(FileNotFoundError, ProcessLookupError):
-            os.kill(int(pid.read_text()), signal.SIGKILL)
-            pid.unlink()
+            self._signal(machine, signal.SIGKILL)
+            (self._folder / f"{machine}.pid").unlink()
         if process := self._processes.pop(machine, None):
             process.wait()

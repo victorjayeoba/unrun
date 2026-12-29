@@ -152,7 +152,9 @@ def test_unrun_with_nothing_to_go_back_to(client, fake):
     assert run(client, "1 + 1") == "2"
 
 
-def test_a_refused_command_is_an_error_like_any_other(client):
+def test_a_refused_command_is_an_error_like_any_other(client, fake):
+    fake.capture_delay = 1.0
+    run(client, "a = 1")
     refused = start(client, "%unrun 99")
     after = start(client, "ran = True")
     reply = reply_for(client, refused)

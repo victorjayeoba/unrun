@@ -8,6 +8,7 @@ dependencies = ["jupyter_client==8.*", "virtax==0.1.25"]
 
 [dependency-groups]
 dev = ["ipykernel", "pytest"]
+lab = ["jupyterlab", "playwright"]
 
 [project.entry-points."jupyter_client.kernel_provisioners"]
 unrun = "unrun.provisioner:UnrunProvisioner"

@@ -85,8 +85,8 @@ def test_restart_gives_a_fresh_kernel(client):
     run(client, "a = 1")
     client.parent.restart_kernel()
     client.wait_for_ready(timeout=60)
-    assert run(client, "'a' in globals()") == "False"
     assert run(client, "%tree") == "main: start"
+    assert run(client, "'a' in globals()") == "False"
 
 
 @pytest.mark.parametrize("seconds", [0.05, 0.15, 0.3])

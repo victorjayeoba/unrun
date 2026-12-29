@@ -45,8 +45,7 @@ class FakeMachines:
 
     def create_kernel(self, name, key):
         self._called("create_kernel", name, key)
-        (self._folder / "key").write_text(key)
-        return self._launch()
+        return self._launch(name, key)
 
     def capture(self, machine, name):
         self._called("capture", machine, name)
@@ -61,11 +60,12 @@ class FakeMachines:
     def start_from(self, point, name):
         self._called("start_from", point, name)
         time.sleep(self.start_delay)
-        return self._launch()
+        kernel = name.rsplit("-", 1)[0]
+        return self._launch(name, self._info(self._machines_of(kernel)[0])["key"])
 
     def connect(self, machine):
         self._called("connect", machine)
-        info = json.loads((self._folder / f"{machine}.json").read_text())
+        info = self._info(machine)
         return {name: f"tcp://127.0.0.1:{info[f'{name}_port']}" for name in PORTS}
 
     def remove(self, machine):
@@ -78,8 +78,15 @@ class FakeMachines:
 
     def remove_kernel(self, name):
         self._called("remove_kernel", name)
-        for machine in self.machines():
+        for machine in self._machines_of(name):
             self.remove(machine)
+
+    def _info(self, machine):
+        return json.loads((self._folder / f"{machine}.json").read_text())
+
+    def _machines_of(self, kernel):
+        names = {m: (self._folder / f"{m}.name").read_text() for m in self.machines()}
+        return [m for m, name in names.items() if name.startswith(kernel)]
 
     def _called(self, name, *args):
         self.calls.append((name, *args))
@@ -87,12 +94,12 @@ class FakeMachines:
             self.fail_next.remove(name)
             raise VmError(f"{name} failed")
 
-    def _launch(self):
+    def _launch(self, name, key):
         taken = self.machines()
         machine = next(m for n in self._ids if (m := f"m{n}") not in taken)
         file = str(self._folder / f"{machine}.json")
-        key = (self._folder / "key").read_bytes()
-        _, info = write_connection_file(file, key=key)
+        (self._folder / f"{machine}.name").write_text(name)
+        _, info = write_connection_file(file, key=key.encode())
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
             [sys.executable, "-m", "ipykernel_launcher", "-f", file],

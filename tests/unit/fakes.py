@@ -11,7 +11,7 @@ from helpers import free_port, start, wait_until_listening
 from jupyter_client import BlockingKernelClient
 from jupyter_client.connect import write_connection_file
 
-from unrun.vm import PORTS, VmError
+from unrun.vm import OPTIONS, PORTS, VmError
 
 
 class FakeMachines:
@@ -140,7 +140,7 @@ class FakeMachines:
         write_connection_file(file, key=self._key.encode(), **ports)
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
-            [sys.executable, "-m", "ipykernel_launcher", "-f", file],
+            [sys.executable, "-m", "ipykernel_launcher", "-f", file, *OPTIONS.split()],
             env=environment,
             start_new_session=True,  # a machine outlives the process that made it
             stdout=subprocess.DEVNULL,

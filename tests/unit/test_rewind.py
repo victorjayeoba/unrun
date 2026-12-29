@@ -70,6 +70,13 @@ def test_points_are_taken_inside_a_long_cell(client, fake):
     assert re.fullmatch(r"main: start, \d inside cell 1, cell 1", run(client, "%tree"))
 
 
+def test_a_long_cell_draws_the_same_random_numbers(client, fake):
+    seed = "import random, time; random.seed(0); "
+    drawn = run(client, seed + "time.sleep(1.5); random.random()")
+    assert captures(fake).count("k-main-c1-mid") > 1
+    assert drawn == "0.8444218515250481"
+
+
 def test_silent_code_gets_no_points_inside(client, fake):
     run(client, "import time; time.sleep(1)", silent=True)
     run(client, "a = 1")

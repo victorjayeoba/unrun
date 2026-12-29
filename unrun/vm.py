@@ -30,6 +30,12 @@ LAYERS = 8
 SNAPSHOT_LIMIT = 10
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
 
+# A history on the disk would give each point a layer of the disk, and virtax keeps those
+# until the machine goes: 150 small cells took 20 GiB. The tip in IPython's banner is a
+# random one, so asking the kernel whether it is there would change the numbers that
+# the user's own code draws next.
+OPTIONS = "--HistoryManager.hist_file=:memory: --InteractiveShell.enable_tip=False"
+
 # Held while making what all kernels share: JupyterLab can start two at once.
 _shared = threading.Lock()
 
@@ -255,12 +261,7 @@ class VirtaxMachines:
         self._client.fs.write(
             machine, "/run/unrun/connection.json", json.dumps(connection).encode()
         )
-        # A history on the disk would give each point a layer of the disk, and virtax
-        # keeps those until the machine goes: 150 small cells took 20 GiB.
-        launch = (
-            "python -m ipykernel_launcher -f /run/unrun/connection.json "
-            "--HistoryManager.hist_file=:memory:"
-        )
+        launch = f"python -m ipykernel_launcher -f /run/unrun/connection.json {OPTIONS}"
         self._client.inside.exec(
             machine, launch.split(), keep=True, as_="kernel"
         ).close()

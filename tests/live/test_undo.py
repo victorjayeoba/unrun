@@ -22,6 +22,13 @@ def test_unrun_brings_back_what_cannot_be_pickled(client):
     )
 
 
+def test_the_next_random_number_is_the_same_again(client):
+    run(client, "import random; random.seed(0); a = random.random()")
+    run(client, "b = random.random()")
+    timed_undo(client)
+    assert run(client, "random.random()") == "0.7579544029403025"
+
+
 def test_every_cell_can_be_undone_in_turn(client):
     for n in range(1, 11):
         began = time.perf_counter()

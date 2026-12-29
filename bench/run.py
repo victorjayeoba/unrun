@@ -163,7 +163,9 @@ def branch():
             rows["%branch"].append(seconds(run, client, f"%branch b{n}")[0])
             run(client, f"v = {n}")
             rows["%switch"].append(seconds(run, client, "%switch main")[0])
-            assert run(client, "v") == "0"
+            # A notice about points may come before it.
+            said = run(client, "v")
+            assert said.split()[-1] == "0", said
     return rows
 
 
@@ -213,7 +215,8 @@ def forks():
         for n in range(1, 11):
             fork = machines.start_from(point, f"bench-forks-{n}")
             client = connect_client(machines.connect(fork), key="k")
-            assert run(client, read, 60) == expected
+            said = run(client, read, 60)
+            assert said == expected, f"{said!r} is not {expected!r} in number {n}"
             if n in (1, 5, 10):
                 time.sleep(2)
                 rows[f"MiB for {n} more, {kind}"] = [before - available_mib()]

@@ -704,6 +704,8 @@ def profile(name):
         out = subprocess.run(report, capture_output=True, text=True).stdout
         lines = [line for line in out.splitlines() if line and line[0] != "#"]
         print("\n".join(["", *lines[:45]]), flush=True)
+    # It is root's, so the results could not be uploaded with it.
+    subprocess.run(["sudo", "rm", file], check=True)
 
 
 def s15():

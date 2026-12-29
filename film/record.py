@@ -60,16 +60,17 @@ def cells(page):
     return page.locator(".jp-Notebook .jp-CodeCell")
 
 
-def enter(page, code, key_every=45):
+def enter(page, code, scroll=True):
     """Types code into the last cell as a person would, and runs it."""
     cell = cells(page).last
     number = cells(page).count() - 1
     cell.locator(".cm-content").click()
-    page.keyboard.type(code, delay=key_every)
+    page.keyboard.type(code, delay=45)
     page.wait_for_timeout(500)
     page.keyboard.press("Shift+Enter")
     page.wait_for_timeout(300)
-    show(page, number)
+    if scroll:
+        show(page, number)
     return cells(page).nth(number)
 
 
@@ -79,26 +80,27 @@ def show(page, number):
     top.evaluate("cell => cell.scrollIntoView({ behavior: 'smooth', block: 'start' })")
 
 
-def say(page, code):
-    return shown_below(enter(page, code))
+def say(page, code, scroll=True):
+    return shown_below(enter(page, code, scroll))
 
 
 def take(page, camera):
     mark, wait = camera.mark, page.wait_for_timeout
     mark("train")
-    training = enter(page, "train(rate=0.02, grow=1.002)")
+    training, began = enter(page, "train(rate=0.02, grow=1.002)"), time.time()
     playwright.expect(training).to_contain_text("loss nan", timeout=180_000)
     mark("nan")
-    wait(4_000)
-    said = say(page, "%unrun 20s")
+    # The first point inside the cell comes after 10 s, and this goes back 20.
+    wait(1000 * max(4, began + 31 - time.time()))
+    said = say(page, "%unrun 20s", scroll=False)
     mark("back")
     assert re.fullmatch(r"back to \d+ s earlier, inside cell 2", said), said
     wait(2_500)
-    step, loss = say(page, "step, float(loss)").strip("()").split(", ")
+    step, loss = say(page, "step, float(loss)", scroll=False).strip("()").split(", ")
     mark("state")
     assert int(step) >= 100 and float(loss) < 1, (step, loss)
     wait(2_500)
-    assert "nan" not in say(page, "train(rate=0.1, steps=300)")
+    assert "nan" not in say(page, "train(rate=0.1, steps=300)", scroll=False)
     mark("went on")
     wait(12_000)
 

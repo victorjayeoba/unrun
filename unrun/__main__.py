@@ -15,10 +15,10 @@ log = logging.getLogger("unrun")
 def main(machines: Machines) -> None:
     """The process that Jupyter starts as the kernel."""
     logging.basicConfig()
-    file, machine, name = sys.argv[1:]
+    file, name = sys.argv[1:]
     info = json.loads(Path(file).read_text())
     listen = {c: f"tcp://{info['ip']}:{info[f'{c}_port']}" for c in PORTS}
-    proxy = Proxy(machines, Tree(), info["key"].encode(), listen, machine, name)
+    proxy = Proxy(machines, Tree(), info["key"].encode(), listen, name)
     status = 1
     try:
         if not asyncio.new_event_loop().run_until_complete(_serve(proxy)):

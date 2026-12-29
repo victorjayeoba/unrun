@@ -71,7 +71,6 @@ class Proxy:
         tree: Tree,
         key: bytes,
         listen: Endpoints,
-        machine: str,
         kernel: str,
         branch: str = "main",
         dead_after: float = 15.0,
@@ -81,7 +80,6 @@ class Proxy:
         self._machines = machines
         self._tree = tree
         self._key = key
-        self._machine = machine
         self._name = kernel
         self._branch = branch
         self._session = uuid.uuid4().hex
@@ -101,13 +99,18 @@ class Proxy:
             for channel, socket in self._lab.items():
                 socket.bind(self.listen[channel])
             async with asyncio.TaskGroup() as self._tasks:
+                # Jupyter can be sure of the kernel, and stop it, from here on. What it
+                # sends besides waits for the machine.
                 self._tasks.create_task(self._answer_heartbeat())
+                self._tasks.create_task(self._to_kernel("control"))
+                self._tasks.create_task(self._to_kernel("stdin"))
+                self._machine = await self._vm(
+                    self._machines.create_kernel, self._name, self._key.decode()
+                )
                 self._kernel, self._kernel_tasks = await self._connect(self._machine)
                 self._tree.set_branch(self._branch, self._machine)
                 self._connected.set()
                 self._tasks.create_task(self._receive())
-                self._tasks.create_task(self._to_kernel("control"))
-                self._tasks.create_task(self._to_kernel("stdin"))
                 self._tasks.create_task(self._work())
         except* _ShutDown:
             pass
@@ -129,8 +132,7 @@ class Proxy:
                 self._news.set()
             else:
                 # Never held behind a cell, which may be waiting for just this message.
-                await self._connected.wait()
-                await self._kernel["shell"].send_multipart(frames)
+                await self._forward("shell", frames)
 
     async def _work(self) -> None:
         await self._take_point()
@@ -400,8 +402,12 @@ class Proxy:
                 request = wire.parse(frames)
                 if request.header["msg_type"] == "shutdown_request":
                     await self._shut_down(request)
-            await self._connected.wait()
-            await self._kernel[channel].send_multipart(frames)
+            # Not awaited, so that a shutdown is heard while others wait for a machine.
+            self._tasks.create_task(self._forward(channel, frames))
+
+    async def _forward(self, channel: str, frames: list[bytes]) -> None:
+        await self._connected.wait()
+        await self._kernel[channel].send_multipart(frames)
 
     async def _shut_down(self, request: wire.Msg) -> None:
         """Ends the proxy. The machine goes next, with the kernel in it."""

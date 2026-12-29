@@ -18,10 +18,10 @@ BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
 LABEL = "unrun-kernel"
-
-# Held while making what all kernels share: JupyterLab starts two at the same moment.
-_shared = threading.Lock()
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
+
+# Held while making what all kernels share: JupyterLab can start two at once.
+_shared = threading.Lock()
 
 Endpoints = dict[str, str]
 
@@ -31,6 +31,7 @@ class VmError(Exception):
 
 
 class Machines(Protocol):
+    def base(self) -> str: ...
     def create_kernel(self, name: str, key: str) -> str: ...
     def capture(self, machine: str, name: str) -> str: ...
     def settle(self, point: str) -> None: ...
@@ -181,14 +182,21 @@ class VirtaxMachines:
     @_vm_errors()
     def remove_kernel(self, name: str) -> None:
         """Removes all there is of a kernel: its machines, points and disks."""
-        for things, remove in (
+        kinds = (
             (self._client.machine, self._remove),
             (self._client.point, self._client.point.remove),
             (self._client.disk, partial(_once_let_go, self._client.disk.remove)),
-        ):
-            for thing in things.list(labels={LABEL: name}):
-                with suppress(virtax.Missing):
-                    remove(thing.id)
+        )
+        # Again until nothing is left: the last call of a proxy that was stopped may
+        # only now have its effect.
+        found = True
+        while found:
+            found = False
+            for things, remove in kinds:
+                for thing in things.list(labels={LABEL: name}):
+                    found = True
+                    with suppress(virtax.Missing):
+                        remove(thing.id)
 
     def _launch_kernel(self, machine: str, key: str) -> None:
         connection = {

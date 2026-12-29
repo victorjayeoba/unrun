@@ -7,4 +7,6 @@ from fakes import FakeMachines
 
 from unrun.__main__ import main
 
-main(FakeMachines(Path(os.environ["FAKE_MACHINES"])))
+fake = FakeMachines(Path(os.environ["FAKE_MACHINES"]))
+fake.start_delay = float(os.environ.get("FAKE_START_DELAY", 0))
+main(fake)

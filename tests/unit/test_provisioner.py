@@ -10,7 +10,6 @@ from fakes import FakeMachines
 from helpers import reply_for, run, start
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
-from jupyter_client.provisioning import LocalProvisioner
 
 from unrun import provisioner
 from unrun.vm import VmError
@@ -92,24 +91,35 @@ def test_jupyters_stop_button_stops_the_cell(manager_and_fake):
     assert reply_for(client, cell, timeout=10)["ename"] == "KeyboardInterrupt"
 
 
-def test_a_machine_that_does_not_start_is_an_error_in_jupyter(manager_and_fake):
+def test_jupyter_does_not_wait_for_the_machine(manager_and_fake, monkeypatch):
     manager, fake = manager_and_fake
-    fake.fail_next.add("create_kernel")
-    with pytest.raises(VmError, match="create_kernel failed"):
-        manager.start_kernel()
+    fake.start_delay = 2
+    monkeypatch.setenv("FAKE_START_DELAY", "2")
+    began = time.monotonic()
+    manager.start_kernel()
+    assert time.monotonic() - began < 1
+    client = manager.client()
+    client.start_channels()
+    assert reply_for(client, start(client, "a = 1"), timeout=20)["status"] == "ok"
+
+
+def test_stopping_a_kernel_that_is_still_starting(manager_and_fake, monkeypatch):
+    manager, fake = manager_and_fake
+    fake.start_delay = 5
+    monkeypatch.setenv("FAKE_START_DELAY", "5")
+    manager.start_kernel()
+    time.sleep(1)
+    began = time.monotonic()
+    manager.shutdown_kernel()
+    assert time.monotonic() - began < 2
     assert "remove_kernel" in fake.names()
 
 
-def test_a_proxy_that_does_not_start_leaves_no_machine(manager_and_fake, monkeypatch):
+def test_without_virtax_jupyter_says_why(manager_and_fake):
     manager, fake = manager_and_fake
-
-    async def fail(*args, **kwargs):
-        raise OSError("no such program")
-
-    monkeypatch.setattr(LocalProvisioner, "launch_kernel", fail)
-    with pytest.raises(OSError, match="no such program"):
+    fake.fail_next.add("base")
+    with pytest.raises(VmError, match="base failed"):
         manager.start_kernel()
-    assert fake.machines() == []
 
 
 def test_a_failed_cleanup_does_not_keep_jupyter_from_stopping(manager_and_fake):

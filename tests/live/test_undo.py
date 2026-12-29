@@ -2,6 +2,7 @@ import time
 
 import pytest
 from helpers import reply_for, run, start
+from jupyter_client import KernelManager
 
 
 def timed_undo(client, command="%unrun"):
@@ -95,3 +96,13 @@ def test_stopping_in_the_middle_of_an_undo_leaves_nothing(client, seconds):
     start(client, "%unrun")
     time.sleep(seconds)
     client.parent.shutdown_kernel(now=True)
+
+
+@pytest.mark.parametrize("seconds", [0.7, 1.0, 1.5])
+def test_stopping_a_kernel_that_is_still_starting_leaves_nothing(
+    leaves_nothing, seconds
+):
+    manager = KernelManager(kernel_name="unrun")
+    manager.start_kernel()
+    time.sleep(seconds)
+    manager.shutdown_kernel()

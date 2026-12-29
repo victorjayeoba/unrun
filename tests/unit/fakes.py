@@ -43,8 +43,12 @@ class FakeMachines:
         for machine in self.machines():
             self._kill(machine)
 
+    def base(self):
+        self._called("base")
+
     def create_kernel(self, name, key):
         self._called("create_kernel", name, key)
+        time.sleep(self.start_delay)
         return self._launch(name, key)
 
     def capture(self, machine, name):
@@ -104,6 +108,7 @@ class FakeMachines:
         process = subprocess.Popen(
             [sys.executable, "-m", "ipykernel_launcher", "-f", file],
             env=environment,
+            start_new_session=True,  # a machine outlives the process that made it
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

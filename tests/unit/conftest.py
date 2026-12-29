@@ -20,8 +20,7 @@ def tree():
 
 @pytest.fixture
 def proxy(fake, tree):
-    machine = fake.create_kernel("k", key="k")
-    proxy = Proxy(fake, tree, b"k", free_endpoints(), machine, kernel="k")
+    proxy = Proxy(fake, tree, b"k", free_endpoints(), kernel="k")
     with running(proxy):
         yield proxy
 

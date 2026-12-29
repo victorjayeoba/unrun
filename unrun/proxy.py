@@ -14,6 +14,21 @@ from unrun.vm import Endpoints, Machines, VmError
 
 log = logging.getLogger("unrun")
 
+# What Jupyter hears about a kernel that has no machine, so that it sends the cells.
+KERNEL_INFO = {
+    "status": "ok",
+    "protocol_version": "5.3",
+    "implementation": "unrun",
+    "implementation_version": "",
+    "language_info": {
+        "name": "python",
+        "version": "",
+        "mimetype": "text/x-python",
+        "file_extension": ".py",
+    },
+    "banner": "",
+    "help_links": [],
+}
 # Seconds an undo may take to start its machine.
 START_LIMIT = 60
 # Seconds between a cell's reply and its idle status before the other counts as lost.
@@ -104,10 +119,14 @@ class Proxy:
                 self._tasks.create_task(self._answer_heartbeat())
                 self._tasks.create_task(self._to_kernel("control"))
                 self._tasks.create_task(self._to_kernel("stdin"))
-                self._machine = await self._vm(
-                    self._machines.create_kernel, self._name, self._key.decode()
-                )
-                self._kernel, self._kernel_tasks = await self._connect(self._machine)
+                try:
+                    self._machine = await self._vm(
+                        self._machines.create_kernel, self._name, self._key.decode()
+                    )
+                    connection = await self._connect(self._machine)
+                except VmError as error:
+                    await self._explain(error)
+                self._kernel, self._kernel_tasks = connection
                 self._tree.set_branch(self._branch, self._machine)
                 self._connected.set()
                 self._tasks.create_task(self._receive())
@@ -116,6 +135,24 @@ class Proxy:
             pass
         finally:
             self._context.destroy(linger=100)
+
+    async def _explain(self, error: VmError) -> None:
+        """Says under each cell why there is no kernel, until Jupyter stops this one."""
+        log.error("could not start a kernel: %s", error)
+        why = f"{error}. Restart the kernel to try again."
+        while True:
+            frames = await self._lab["shell"].recv_multipart()
+            if not wire.is_signed(frames, self._key):
+                continue
+            request = wire.parse(frames)
+            await self._publish(request, "status", {"execution_state": "busy"})
+            match request.header["msg_type"]:
+                case "execute_request":
+                    await self._fail(request, "UnrunError", why)
+                case "kernel_info_request":
+                    await self._finish(request, KERNEL_INFO)
+                case _:
+                    await self._finish(request, {"status": "aborted"})
 
     # Cells, one at a time
 
@@ -319,7 +356,8 @@ class Proxy:
         await self._finish(request, failed | error)
 
     async def _finish(self, request: wire.Msg, content: dict) -> None:
-        reply = wire.reply(request, "execute_reply", content)
+        kind = request.header["msg_type"].replace("_request", "_reply")
+        reply = wire.reply(request, kind, content)
         await self._lab["shell"].send_multipart(wire.serialize(reply, self._key))
         await self._publish(request, "status", {"execution_state": "idle"})
 

@@ -3,10 +3,11 @@ import time
 
 import pytest
 import zmq
-from helpers import connect_client, reply_for, run, start
+from helpers import connect_client, free_endpoints, reply_for, run, running, start
 from jupyter_client.session import Session
 
 from unrun import proxy as proxy_module
+from unrun.proxy import Proxy
 
 SLEEP = "import time; time.sleep(300)"
 
@@ -389,3 +390,15 @@ def test_the_proxy_ends_when_it_is_told_to_shut_down(client, proxy):
     time.sleep(1)
     with pytest.raises(TimeoutError):
         client.kernel_info(reply=True, timeout=1)
+
+
+def test_a_machine_that_does_not_start_is_explained_under_the_cell(fake, tree):
+    fake.fail_next.add("create_kernel")
+    proxy = Proxy(fake, tree, b"k", free_endpoints(), kernel="k")
+    with running(proxy):
+        client = connect_client(proxy.listen, key="k")
+        for code in ("a = 1", "%unrun"):
+            assert run(client, code) == (
+                "UnrunError: create_kernel failed. Restart the kernel to try again."
+            )
+        client.stop_channels()

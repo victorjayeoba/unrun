@@ -215,10 +215,12 @@ The four times for making new data were 6.4, 9.0, 12.1 and 19.0 seconds, in that
 **Speed and room**
 
 - Every small cell takes about a quarter to a third of a second longer, which adds up in "Run all", and the training loop we measured ran 13% slower.
-- A cell that changes or makes much data is slower still, 6.4 seconds against 0.02 for rewriting 500 MiB. The first write to each piece of memory after a snapshot costs extra, and a nested machine probably makes that worse.
-- A cell that writes files keeps about 100 MiB of virtax's pool until the kernel restarts. Sleep and going back give a part of it back.
-- A new branch keeps [about 500 MiB of the pool](docs/spike-results.md#s17-branches-made-quickly), so some forty of them fill one of 32 GiB. After that cells go on without new snapshots, the ones you have stay, and unrun says so.
+- A cell that changes or makes much data is slower still, 6.4 seconds against 0.02 for rewriting 500 MiB. The first write to each piece of memory after a snapshot costs extra. On nested servers like ours virtax 0.1.26 made it 2.6 to 5 times slower than 0.1.25 where nothing had read the memory since ([our report](https://github.com/boxd-sh/virtax/issues/3051)).
+- A cell that writes files keeps about 100 MiB of virtax's pool until the kernel restarts, because virtax does not merge the layers of a disk yet ([our report](https://github.com/boxd-sh/virtax/issues/3053)). Sleep and going back give a part of it back.
+- A new branch keeps [about 500 MiB of the pool](docs/spike-results.md#s17-branches-made-quickly), so some forty of them fill one of 32 GiB. After that cells go on without new snapshots, the ones you have stay, and unrun says so. It looks at the room before each snapshot, because one taken while the kernel's disk waits for room holds the kernel still ([our report](https://github.com/boxd-sh/virtax/issues/3052)).
 - unrun cannot tell its snapshots from other data. When more than half of the server's room is in use, by anyone, there are no snapshots inside cells, and a kernel whose own share has grown gives up its older ones. It says both. Giving them up waits up to 10 seconds for the room to come back, and in vain when it is other branches that hold it.
+
+virtax's developers confirmed all three reports. The fix for the kernel that stands still is due in their next release.
 
 **Going back**
 

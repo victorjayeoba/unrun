@@ -186,7 +186,8 @@ class VirtaxMachines:
 
     @_vm_errors()
     def pool_used(self) -> float:
-        """How much points hold at most, as a share of the memory or of the pool.
+        """How much points hold at most, as a share of the memory. Above half of the pool
+        it can be that, on the way to 1 when the pool is full.
 
         The pool counts a small point as 64 MiB or more, so many of those hold far less
         memory than it says, and never more than is in use for everything together."""
@@ -194,7 +195,7 @@ class VirtaxMachines:
         held = min(totals.pool_used, totals.memory_used)
         # All of it can be on one worker.
         in_memory = held * totals.workers / totals.memory
-        return min(1, max(in_memory, self._pool_share()))
+        return min(1, max(in_memory, 2 * self._pool_share() - 1))
 
     def _pool_share(self) -> float:
         """1 when a snapshot of all of a machine's memory may not fit any more, into what

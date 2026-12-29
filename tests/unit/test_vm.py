@@ -116,8 +116,10 @@ def cluster(used, memory_used=0, memory=16, workers=1):
         (5.5, 5, 1, 0.3125),
         # What is in use can be for something else.
         (4, 14, 1, 0.25),
+        # Half a pool of small layers holds little, and is not half of the room.
+        (11, 3, 1, 0.1875),
         # The pool can be the first to be full.
-        (16.5, 4, 1, 0.75),
+        (16.5, 4, 1, 0.5),
         # Of four servers with 4 each, one can hold all of it.
         (5.5, 3, 4, 0.75),
         # More than all of it is still all of it.

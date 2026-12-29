@@ -1,0 +1,26 @@
+name: virtax
+description: Installs virtax on this runner. Its address and key are in .virtax/env then.
+inputs:
+  put_away:
+    description: How much of the machines' memory virtax may put on disk
+    default: 4GiB
+runs:
+  using: composite
+  steps:
+    - name: Host
+      shell: bash
+      run: |
+        uname -r
+        ls -l /dev/kvm
+        lscpu | grep -E 'Model name|^CPU\(s\)|Hypervisor'
+        free -h
+        # The pool, the put-away file and the 20 GiB virtax keeps free.
+        [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 62 ]
+        # Docker drops forwarded packets, which would leave the machines without internet.
+        sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+        sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    - name: Install virtax
+      shell: bash
+      env:
+        VIRTAX_PUT_AWAY: ${{ inputs.put_away }}
+      run: ci/install-virtax.sh

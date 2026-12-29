@@ -21,26 +21,9 @@ jobs:
         spike: ${{ fromJSON(inputs.spikes) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Host
-        run: |
-          uname -r
-          ls -l /dev/kvm
-          lscpu | grep -E 'Model name|^CPU\(s\)|Hypervisor'
-          free -h
-          df -h /
-          # The pool, the put-away file and the 20 GiB virtax keeps free.
-          [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge 62 ]
-          # Docker drops forwarded packets, which would leave the machines without internet.
-          sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
-          sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-      - name: Install virtax
-        env:
-          VIRTAX_PUT_AWAY: ${{ contains(fromJSON('["s2", "s13"]'), matrix.spike) && '8GiB' || '4GiB' }}
-        run: |
-          ci/install-virtax.sh
-          source .virtax/env
-          vx node list
-          vx cluster pool
+      - uses: ./.github/actions/virtax
+        with:
+          put_away: ${{ contains(fromJSON('["s2", "s13"]'), matrix.spike) && '8GiB' || '4GiB' }}
       - name: Run
         run: |
           source .virtax/env

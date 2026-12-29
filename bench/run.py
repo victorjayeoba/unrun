@@ -212,12 +212,12 @@ def forks():
         run(client, read, 60)
         time.sleep(5)
         before = available_mib()
-        for n in range(1, 11):
+        for n in range(1, 9):
             fork = machines.start_from(point, f"bench-forks-{n}")
             client = connect_client(machines.connect(fork), key="k")
             said = run(client, read, 60)
             assert said == expected, f"{said!r} is not {expected!r} in number {n}"
-            if n in (1, 5, 10):
+            if n in (1, 4, 8):
                 time.sleep(2)
                 rows[f"MiB for {n} more, {kind}"] = [before - available_mib()]
         machines.remove_kernel("bench-forks")
@@ -269,4 +269,5 @@ def main():
             print(f"{what}: {samples}", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

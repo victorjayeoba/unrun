@@ -4,7 +4,11 @@ on:
   # 1,000 take 20 servers half an hour, so not on every push.
   push:
     branches: [rewinds]
-    paths: [bench/rewinds.py, bench/work.py, .github/workflows/rewinds.yml]
+    paths:
+      - unrun/**
+      - bench/rewinds.py
+      - bench/work.py
+      - .github/workflows/rewinds.yml
   workflow_dispatch:
 
 permissions:

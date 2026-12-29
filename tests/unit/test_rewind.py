@@ -260,6 +260,32 @@ def test_none_are_taken_while_the_server_is_half_full(client, fake, tree):
     assert "inside cell 1" in said and "half" in said
 
 
+def test_a_cell_that_began_with_room_enough_gets_its_points(client, fake, tree):
+    fake.used = 0.49
+    cell = start(client, "import time; time.sleep(1.5)")
+    eventually(lambda: "pool_used" in fake.names())
+    # The points after the last cells take some too, as they are stored.
+    fake.used = 0.51
+    eventually(lambda: len(inside(tree)) >= 2)
+    assert reply_for(client, cell)["status"] == "ok"
+
+
+def test_a_point_is_no_newer_than_its_time_says(client, fake, tree, monkeypatch):
+    ends, capture = [], fake.capture
+
+    def slow(*args):
+        time.sleep(0.3)
+        point = capture(*args)
+        ends.append(time.time())
+        return point
+
+    monkeypatch.setattr(fake, "capture", slow)
+    cell = start(client, "import time; time.sleep(1)")
+    eventually(lambda: inside(tree))
+    assert inside(tree)[0].at >= ends[-1]
+    assert reply_for(client, cell)["status"] == "ok"
+
+
 def test_they_come_again_once_there_is_room(client, fake, tree):
     fake.used = 0.6
     cell = start(client, SLEEP)

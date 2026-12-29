@@ -201,6 +201,8 @@ The four times for making new data were 6.4, 9.0, 12.1 and 19.0 seconds, in that
 
 [bench/run.py](bench/run.py) measured these, [bench/results](bench/results) has every sample, and a test fails when this table says anything else. GitHub's servers are not alike, so compare rows only where the CPU is the same: `%branch` took 0.16 seconds in [one run](https://github.com/victorjayeoba/unrun/actions/runs/52526347394) and 0.39 in [another](https://github.com/victorjayeoba/unrun/actions/runs/52521043940).
 
+[A later run](https://github.com/victorjayeoba/unrun/actions/runs/52548093460) of the finished code got slower servers for the cells: a small cell took 0.34 s, against 0.008 without unrun, and rewriting 500 MiB took 10.1 s. `%unrun` took 0.37 s. One `%branch` of the twenty took 10.6 s, for the reason under [Speed and room](#known-limits).
+
 ## Known limits
 
 **What you can lose**
@@ -212,11 +214,11 @@ The four times for making new data were 6.4, 9.0, 12.1 and 19.0 seconds, in that
 
 **Speed and room**
 
-- Every small cell takes about a quarter of a second longer, which adds up in "Run all", and the training loop we measured ran 13% slower.
+- Every small cell takes about a quarter to a third of a second longer, which adds up in "Run all", and the training loop we measured ran 13% slower.
 - A cell that changes or makes much data is slower still, 6.4 seconds against 0.02 for rewriting 500 MiB. The first write to each piece of memory after a snapshot costs extra, and a nested machine probably makes that worse.
 - A cell that writes files keeps about 100 MiB of virtax's pool until the kernel restarts. Sleep and going back give a part of it back.
 - A new branch keeps [about 500 MiB of the pool](docs/spike-results.md#s17-branches-made-quickly), so some forty of them fill one of 32 GiB. After that cells go on without new snapshots, the ones you have stay, and unrun says so.
-- unrun cannot tell its snapshots from other data. When more than half of the server's room is in use, by anyone, there are no snapshots inside cells, and a kernel whose own share has grown gives up its older ones. It says both.
+- unrun cannot tell its snapshots from other data. When more than half of the server's room is in use, by anyone, there are no snapshots inside cells, and a kernel whose own share has grown gives up its older ones. It says both. Giving them up waits up to 10 seconds for the room to come back, and in vain when it is other branches that hold it.
 
 **Going back**
 

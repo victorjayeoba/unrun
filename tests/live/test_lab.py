@@ -36,8 +36,13 @@ def chrome():
         browser = p.chromium.launch(channel="chrome")
         context = browser.new_context(viewport={"width": 1280, "height": 800})
         context.set_default_timeout(60_000)
-        yield context
-        browser.close()
+        try:
+            yield context
+        except Exception:
+            context.pages[-1].screenshot(path="results/failed.png")
+            raise
+        finally:
+            browser.close()
 
 
 def run_cell(page, code):
@@ -54,7 +59,8 @@ def run_cell(page, code):
 
 
 def wait_until_idle(page):
-    page.locator('.jp-Notebook-ExecutionIndicator[data-status="idle"]').wait_for()
+    # The icon next to the kernel's name says idle before there is a kernel, too.
+    page.get_by_text("Python 3 (unrun) | Idle").wait_for()
 
 
 def use_unrun(context, url, picture):

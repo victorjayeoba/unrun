@@ -439,3 +439,40 @@ def test_a_machine_that_does_not_start_is_explained_under_the_cell(fake, tree):
                 "UnrunError: create_kernel failed. Restart the kernel to try again."
             )
         client.stop_channels()
+
+
+# As in a machine that was started a moment ago, whose memory is still being read.
+SEND_SLOWLY = """
+import threading, time, zmq
+whole = zmq.Socket.send_multipart
+def send(self, parts, flags=0, **options):
+    if threading.current_thread() is not threading.main_thread():
+        return whole(self, parts, flags, **options)
+    for part in parts[:-1]:
+        self.send(part, zmq.SNDMORE | flags, **options)
+        time.sleep(0.002)
+    return self.send(parts[-1], flags, **options)
+zmq.Socket.send_multipart = send
+"""
+
+
+def test_a_second_stop_while_the_kernel_replies(client, monkeypatch):
+    monkeypatch.setattr(proxy_module, "LAST_WORD", 0.5)
+    run(client, SEND_SLOWLY)
+    for n in range(25):
+        cell = start(client, "import time\nwhile True: time.sleep(0.001)")
+        behind = start(client, "1 / 0")
+        time.sleep(0.05)
+        for pause in (0.002 + n / 1000, 0):
+            client.control_channel.send(client.session.msg("interrupt_request"))
+            time.sleep(pause)
+        assert reply_for(client, cell)["status"] == "error"
+        assert reply_for(client, behind)["status"] == "aborted"
+        assert run(client, f"{n}") == f"{n}"
+
+
+def test_what_is_no_message_does_not_end_the_proxy(client):
+    send = "get_ipython().kernel.iopub_socket.send_multipart"
+    run(client, f"{send}([b'x', b'<IDS|MSG>', b'not signed', b'no json'])")
+    run(client, f"{send}([b'x'])")
+    assert run(client, "1 + 1") == "2"

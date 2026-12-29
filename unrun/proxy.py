@@ -88,6 +88,8 @@ class Cell:
     replied: bool = False
     idle: bool = False
     over: bool = False
+    # Jupyter asked for it to stop.
+    stopped: bool = False
     # The cells that will not run because this one failed.
     skipped: Waiting = field(default_factory=deque)
     # Ended by the proxy, so the kernel is not in the state after it.
@@ -254,6 +256,13 @@ class Proxy:
             while not cell.over and (command := self._take_command()):
                 await self._obey(command[0])
         self._running = None
+        if not (cell.replied or cell.cut_off):
+            # It was cut off by a stop. Jupyter would wait for it for ever.
+            if cell.stopped:
+                self._fails(cell)
+            error = {"ename": "KeyboardInterrupt", "evalue": "", "traceback": []}
+            failed = {"status": "error", "execution_count": self._last_cell}
+            await self._finish(request, failed | error)
         await self._skip(cell.skipped)
         if cell.numbered and not cell.cut_off:
             self._done_cell, self._moment = self._last_cell, time.time()
@@ -838,6 +847,8 @@ class Proxy:
                 request = wire.parse(frames)
                 if request.header["msg_type"] == "shutdown_request":
                     await self._shut_down(request)
+                if request.header["msg_type"] == "interrupt_request" and self._running:
+                    self._running.stopped = True
             # Not awaited, so that a shutdown is heard while others wait for a machine.
             self._tasks.create_task(self._forward(channel, frames))
 
@@ -855,8 +866,12 @@ class Proxy:
         raise _ShutDown
 
     async def _from_kernel(self, kernel: dict, channel: str) -> None:
+        me = kernel[channel].identity
         while True:
-            frames = await kernel[channel].recv_multipart()
+            frames = wire.unglued(await kernel[channel].recv_multipart(), me)
+            if not wire.is_signed(frames, self._key):
+                log.warning("dropped what the kernel sent on %s: no message", channel)
+                continue
             msg = wire.parse(frames)
             if msg.parent_header.get("session") == self._session:
                 self._answered.set()

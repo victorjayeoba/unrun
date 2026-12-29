@@ -26,6 +26,14 @@ def parse(frames: list[bytes]) -> Msg:
     return Msg(frames[:at], *parts, frames[at + 6 :])
 
 
+def unglued(frames: list[bytes], identity: bytes) -> list[bytes]:
+    """The last message in these. A stop that comes as ipykernel sends a reply cuts it
+    off, and the next one is glued to what was sent. Each starts with who it is for."""
+    while identity in frames:
+        frames = frames[frames.index(identity) + 1 :]
+    return frames
+
+
 def is_signed(frames: list[bytes], key: bytes) -> bool:
     if DELIM not in frames:
         return False

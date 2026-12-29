@@ -4,7 +4,7 @@ Measured with virtax 0.1.25 to decide what to build: s1 to s10 on 28 December 20
 
 **Host:** free GitHub-hosted `ubuntu-26.04` runners, 4 vCPU and 15 GiB of memory, kernel 7.0, virtax installed on one node. The runners are virtual machines themselves, so every number is nested. Each test had a fresh runner, some AMD EPYC and some Intel Xeon, so compare numbers inside a table and not between tables. Every test ran once unless a row says otherwise.
 
-The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880) and [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112).
+The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880), [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112), and [s13 and s14](https://github.com/victorjayeoba/unrun/actions/runs/52500828448).
 
 To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.py s3` on a host that has virtax.
 
@@ -17,8 +17,9 @@ To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.p
 | How does Jupyter reach the kernel? | virtax tunnels, no public ports | s3: a heartbeat takes 0.9 ms |
 | When may the next cell start? | As soon as the disk in `point.disks` is ready, usually 0.2 s after a small cell and about 0.6 s per GiB of new data | s4: 0 of 20 snapshots had the next cell in them. When `machine.capture` returned, 5 of 5 did. s8 shows why |
 | How often to take a point inside a cell? | Every 10 s, within a budget. When the budget is used up, drop every mid-cell point and start again | s5: the cell keeps 94.5% of its speed, but room runs out. s10 to s12: room comes back when they all go together, and only once virtax merges the layers they left |
-| How many points to keep? | 20 per branch | s7: 89 were held at once and the oldest still started. What ran out was room in the pool |
+| How many points to keep? | 20 per branch, and all but the state of now go when points hold half of the memory | s7: 89 were held at once and the oldest still started. What ran out was room in the pool. s14: removing only the older ones frees nothing |
 | Are branches cheap? | Yes | s2: five more kernels on the same 2 GiB cost 255 MiB together |
+| What becomes of a branch that is left? | Its last point stays, its machine goes | s13: coming back takes as long as waking a hibernated machine, and leaving is faster |
 
 ## s1: how long a capture holds the kernel still
 
@@ -186,6 +187,37 @@ Six points inside a cell and one after it.
 | all seven, and the last one taken again after 3 s | 4,480 and 3,328 MiB, 5,632 and 4,416 MiB | 11,457 and 12,026 MiB, 10,593 and 11,447 MiB |
 
 Removing only the ones inside frees nothing, because the point after the cell stands on what they hold. Taking that one again took 48 to 991 ms.
+
+## s13: two ways to leave a kernel and come back
+
+A kernel holding 2 GiB, left and entered again three times each way. Leaving by a point means that the machine is removed once the point is stored, and coming back starts a new one from it.
+
+| | Point | Hibernate and wake |
+|---|---|---|
+| Leaving | 278 to 327 ms | 452 to 824 ms |
+| Coming back | 406 to 500 ms | 427 to 466 ms |
+| Connecting to the kernel | 205 to 232 ms | 210 to 250 ms |
+| First read of the 2 GiB | 5.3 to 5.5 s | 5.1 to 5.7 s |
+| Second read | 0.65 to 0.68 s | 0.65 to 0.70 s |
+
+Hibernating is a point too, one that virtax keeps for the machine alone. So `%switch` uses the points undo already has, and a kernel that is only idle is hibernated, because it stays the same machine.
+
+## s14: getting the room of points after cells back
+
+Twelve cells that each rewrite 300 MiB, with a point after each.
+
+| | Pool used | Host memory available |
+|---|---|---|
+| Start | 512 MiB | 12,893 MiB |
+| Twelve cells | 7,424 MiB | 9,299 MiB |
+| The oldest six removed | 7,040 MiB | 9,299 MiB |
+| All but the last removed | 7,104 MiB | 9,333 MiB |
+| One more cell and point, and then all removed: after 3 s | 8,512 MiB | 13,073 MiB |
+| after 10 s | 3,392 MiB | 13,074 MiB |
+
+The newest point holds everything the older ones do, so the room comes back only when all go. The merge takes a few seconds and needs some room of its own first. A point taken before it is done would hold on to all of it, so unrun waits, and then takes the state of now again.
+
+With that in place, twenty cells that rewrite 700 MiB each kept the pool between 22% and 54% of the memory. The earlier points were given up three times.
 
 ## Why the room comes back late
 

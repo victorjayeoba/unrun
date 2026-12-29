@@ -22,7 +22,9 @@ Pick **Python 3 (unrun)** in the launcher. The first start on a cluster builds t
 | `%unrun` | go back to before the last cell, or take back the one that is running |
 | `%unrun 3` | go back to before cell 3 |
 | `%unrun 30s` | go back 30 seconds, also into the middle of a cell |
-| `%tree` | see the snapshots you can go back to |
+| `%branch fast` | try something else from here, on a branch of that name |
+| `%switch main` | go to another branch, as you left it |
+| `%tree` | see the branches and the snapshots you can go back to |
 
 The kernel sees the disk of its machine, not the folder your notebook is in. Download data in a cell, and undo covers those files too.
 
@@ -41,6 +43,25 @@ What it cannot do:
 - The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. A step can be half done, as with the stop button, and code that quietly saves something when it is stopped has 5 seconds for it.
 - The clock of the machine does not go back. Code that measures how long it has been running sees a jump.
 - There is no snapshot while one long call into C code holds Python, because such a kernel could not be stopped either.
+
+## Branches
+
+You have loaded the data and trained for a while, and there are two ways to go on. `%branch fast` starts a second line from this moment, `%switch main` brings back the first one as you left it, and undo works on each of them.
+
+```
+* main: start, cell 1, cell 2
+  fast, from cell 1 of main: cell 2
+```
+
+- A branch you are not on has no machine. It is its snapshots, and `%switch` starts a machine from the last one. In our tests `%branch` took 0.2 seconds and `%switch` 0.4 to 0.6. Both take longer right after a cell that made a lot of new data, because they wait until all of it is stored.
+- One branch runs at a time, and a command waits for the cells before it, so "Run all" works.
+- Only the kernel changes. The cells and outputs in your notebook stay as they are.
+- Restarting the kernel forgets the branches.
+
+## Memory
+
+- Each branch keeps its last 20 snapshots. When all snapshots on the server hold more than half of its memory, unrun gives up the older ones of the branch you are on and says so under the next cell. You keep your variables, and undo starts again from there. Other branches keep what they hold.
+- After ten minutes in which nothing was asked of the kernel, its machine sleeps and its memory is free for others. The next cell wakes it, which took 1 to 4 seconds with 1 GiB of data. It stays awake while a widget, a thread or a process in it is computing. One that only waits, for a download say, does not count.
 
 ## Measurements
 

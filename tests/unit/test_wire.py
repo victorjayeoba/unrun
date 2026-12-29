@@ -55,3 +55,12 @@ def test_a_message_that_is_not_jupyters_is_not_signed():
 def test_text_that_is_not_utf_8_can_be_read():
     frames = [wire.DELIM, b"sig", b"{}", b"{}", b"{}", b'{"text": "caf\xe9"}']
     assert wire.parse(frames).content["text"].startswith("caf")
+
+
+def test_a_reply_that_was_cut_off_is_taken_from_the_next_one():
+    """ipykernel sends the two as one message, when a stop comes as it sends the first."""
+    cut = [b"lab", wire.DELIM, b"signature", b"{}"]
+    whole = wire.serialize(wire.Msg([b"lab"], {}, {}, {}, {}), b"key")
+    assert wire.unglued([*cut, b"me", *whole], b"me") == whole
+    assert wire.unglued([*cut, b"me", *cut, b"me", *whole], b"me") == whole
+    assert wire.unglued(whole, b"me") == whole

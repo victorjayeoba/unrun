@@ -18,6 +18,9 @@ BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
 LABEL = "unrun-kernel"
+
+# Held while making what all kernels share: JupyterLab starts two at the same moment.
+_shared = threading.Lock()
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
 
 Endpoints = dict[str, str]
@@ -55,8 +58,11 @@ class VirtaxMachines:
     @_vm_errors()
     def __init__(self):
         self._client = virtax.Client()
-        networks = self._client.network.list(name="unrun")
-        network = networks[0] if networks else self._client.network.create(name="unrun")
+        with _shared:
+            networks = self._client.network.list(name="unrun")
+            if not networks:
+                networks = [self._client.network.create(name="unrun")]
+        network = networks[0]
         self._nets = [virtax.NetDevice(name="eth0", network=network.id)]
         self._servers: dict[str, list[asyncio.Server]] = {}
         self._tunnels: virtax.AsyncClient | None = None
@@ -66,10 +72,17 @@ class VirtaxMachines:
     @_vm_errors()
     def base(self) -> str:
         """The point every kernel starts from. The first call on a cluster makes it."""
+        with _shared:
+            return self._find_base() or self._make_base()
+
+    def _find_base(self) -> str | None:
         for point in self._client.point.list(name=BASE):
             if not point.failed:
                 self.settle(point.id)
                 return point.id
+        return None
+
+    def _make_base(self) -> str:
         machine = _arrived(
             self._client.machine.create(
                 self._client.image.oci(IMAGE),

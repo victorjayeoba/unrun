@@ -95,10 +95,22 @@ def free_endpoints():
     return {name: f"tcp://127.0.0.1:{free_port()}" for name in PORTS}
 
 
-# Below the ports a system hands out by itself, and others for each process, so that no
-# other test takes one before it is listened on.
-FIRST_PORT = 20000 + os.getpid() % 24 * 500
-some_ports = itertools.cycle(range(FIRST_PORT, FIRST_PORT + 500))
+def own_ports():
+    """Below the ports a system hands out by itself, and others for each process, so that
+    no other test takes one before it is listened on. The first is held until the process
+    ends, to tell the others."""
+    for block in range(24):
+        first = 20000 + (os.getpid() + block) % 24 * 500
+        held = socket.socket()
+        try:
+            held.bind(("127.0.0.1", first))
+            return held, itertools.cycle(range(first + 1, first + 500))
+        except OSError:
+            held.close()
+    raise OSError("other tests hold all the ports")
+
+
+held_port, some_ports = own_ports()
 
 
 def free_port():

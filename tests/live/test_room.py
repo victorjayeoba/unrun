@@ -22,6 +22,17 @@ first = int(data[0])
 """
 
 
+def test_small_cells_do_not_fill_the_pool(client, machines):
+    """Forty of them took 9 GiB while IPython wrote its history to the disk."""
+    before = machines._client.cluster.totals().pool_used
+    for n in range(40):
+        assert run(client, f"x = {n}", timeout=60) == ""
+    took = (machines._client.cluster.totals().pool_used - before) / 2**30
+    print(f"the pool grew by {took:.1f} GiB")
+    assert took < 7
+    assert run(client, "%unrun 25", timeout=60) == "back to before cell 25"
+
+
 def test_points_inside_a_cell_stay_within_their_share(client, machines):
     """The cell writes 200 MB a second, so a point every 10 s holds the whole 900."""
     start(client, REWRITE)

@@ -89,10 +89,38 @@ def test_waking_is_fine_for_a_machine_that_did_not_fall_asleep(wanted, woken):
     assert machines._client.machine.woken == woken
 
 
+@pytest.mark.parametrize(
+    "pool_used, pool, memory_used, workers, share",
+    [
+        # Small points round up in the pool: they hold no more than is in use at all.
+        (12, 100, 4, 1, 0.25),
+        # What is in use can be for something else.
+        (2, 100, 14, 1, 0.125),
+        # The pool can be the first to be full.
+        (24, 32, 4, 1, 0.75),
+        # Of four servers with 4 each, one can hold all of it.
+        (12, 100, 3, 4, 0.75),
+    ],
+)
+def test_points_hold_at_most_the_smaller_of_two_figures(
+    pool_used, pool, memory_used, workers, share
+):
+    machines = VirtaxMachines.__new__(VirtaxMachines)
+    totals = SimpleNamespace(
+        pool_used=pool_used,
+        pool=pool,
+        memory_used=memory_used,
+        memory=16,
+        workers=workers,
+    )
+    machines._client = SimpleNamespace(cluster=SimpleNamespace(totals=lambda: totals))
+    assert machines.pool_used() == share
+
+
 def test_what_virtax_says_can_make_no_sense():
     """As when no worker is there, or a command says nothing."""
     machines = VirtaxMachines.__new__(VirtaxMachines)
-    none = SimpleNamespace(pool_used=0, workers=0, memory=0)
+    none = SimpleNamespace(pool_used=0, pool=0, memory_used=0, workers=0, memory=0)
     machines._client = SimpleNamespace(cluster=SimpleNamespace(totals=lambda: none))
     with pytest.raises(VmError):
         machines.pool_used()

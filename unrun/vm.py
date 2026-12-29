@@ -162,9 +162,15 @@ class VirtaxMachines:
 
     @_vm_errors()
     def pool_used(self) -> float:
-        """What is kept in the pool, as a share of the memory of one worker."""
+        """How much points hold at most, as a share of the memory or of the pool.
+
+        The pool counts a small point as 64 MiB or more, so many of those hold far less
+        memory than it says, and never more than is in use for everything together."""
         totals = self._client.cluster.totals()
-        return totals.pool_used * totals.workers / totals.memory
+        held = min(totals.pool_used, totals.memory_used)
+        # All of it can be on one worker.
+        in_memory = held * totals.workers / totals.memory
+        return max(in_memory, totals.pool_used / totals.pool)
 
     @_vm_errors()
     def busy(self, machine: str) -> bool:
@@ -233,7 +239,12 @@ class VirtaxMachines:
         self._client.fs.write(
             machine, "/run/unrun/connection.json", json.dumps(connection).encode()
         )
-        launch = "python -m ipykernel_launcher -f /run/unrun/connection.json"
+        # A history on the disk would give each point a layer of the disk, and virtax
+        # keeps those until the machine goes: 150 small cells took 20 GiB.
+        launch = (
+            "python -m ipykernel_launcher -f /run/unrun/connection.json "
+            "--HistoryManager.hist_file=:memory:"
+        )
         self._client.inside.exec(
             machine, launch.split(), keep=True, as_="kernel"
         ).close()

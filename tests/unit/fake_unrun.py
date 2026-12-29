@@ -9,4 +9,6 @@ from unrun.__main__ import main
 
 fake = FakeMachines(Path(os.environ["FAKE_MACHINES"]))
 fake.start_delay = float(os.environ.get("FAKE_START_DELAY", 0))
+if "FAKE_CRASH" in os.environ:
+    fake.connect = None
 main(fake)

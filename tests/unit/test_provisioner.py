@@ -1,6 +1,8 @@
+import asyncio
 import json
 import multiprocessing
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,7 +25,7 @@ def jupyter(folder):
     os.environ["PYTHONPATH"] = str(Path(__file__).parent.parent)
     spec = KernelSpecManager().get_kernel_spec("unrun").to_dict()
     fake_unrun = str(Path(__file__).with_name("fake_unrun.py"))
-    spec["argv"] = [sys.executable, fake_unrun, *spec["argv"][3:]]
+    spec["argv"] = [sys.executable, fake_unrun, "{connection_file}"]
     kernel = folder / "kernels" / "unrun"
     kernel.mkdir(parents=True)
     (kernel / "kernel.json").write_text(json.dumps(spec))
@@ -53,7 +55,16 @@ def manager_and_fake(tmp_path, monkeypatch):
 def test_installing_unrun_installs_the_kernel():
     spec = KernelSpecManager().get_kernel_spec("unrun")
     assert spec.display_name == "Python 3 (unrun)"
-    assert spec.argv == ["python", "-m", "unrun", "{connection_file}"]
+    assert spec.argv[-3:] == ["-m", "unrun", "{connection_file}"]
+
+
+def test_a_file_next_to_the_notebook_does_not_get_in_the_way(tmp_path):
+    (tmp_path / "queue.py").write_text("raise SystemExit('not that queue')")
+    argv = KernelSpecManager().get_kernel_spec("unrun").argv
+    options = argv[1 : argv.index("-m")]
+    subprocess.run(
+        [sys.executable, *options, "-c", "import queue"], cwd=tmp_path, check=True
+    )
 
 
 def test_jupyter_starts_it_and_stops_it(manager_and_fake):
@@ -78,6 +89,22 @@ def test_restart_gives_a_fresh_kernel_on_the_same_connection(manager_and_fake):
     client.wait_for_ready(timeout=20)
     assert run(client, "%tree") == "main: start"
     assert run(client, "'a' in globals()") == "False"
+    assert len(fake.machines()) == 1
+
+
+def test_two_restarts_at_once_leave_one_kernel(manager_and_fake):
+    """Jupyter restarts a kernel that died, while its user presses restart."""
+    manager, fake = manager_and_fake
+    manager.start_kernel()
+    client = connect(manager)
+
+    async def restart_twice():
+        restarts = [manager._async_restart_kernel(now=True) for _ in range(2)]
+        await asyncio.gather(*restarts, return_exceptions=True)
+
+    asyncio.run(restart_twice())
+    client.wait_for_ready(timeout=10)
+    assert run(client, "%tree") == "main: start"
     assert len(fake.machines()) == 1
 
 
@@ -113,6 +140,18 @@ def test_stopping_a_kernel_that_is_still_starting(manager_and_fake, monkeypatch)
     manager.shutdown_kernel()
     assert time.monotonic() - began < 2
     assert "remove_kernel" in fake.names()
+
+
+def test_a_crash_leaves_no_machine(manager_and_fake, monkeypatch):
+    """Jupyter gives up on a kernel that keeps crashing, without a cleanup."""
+    monkeypatch.setenv("FAKE_CRASH", "1")
+    manager, fake = manager_and_fake
+    manager.start_kernel()
+    deadline = time.monotonic() + 20
+    while manager.is_alive():
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    assert fake.machines() == []
 
 
 def test_without_virtax_jupyter_says_why(manager_and_fake):

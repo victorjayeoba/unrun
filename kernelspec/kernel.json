@@ -1,5 +1,5 @@
 {
-  "argv": ["python", "-m", "unrun", "{connection_file}"],
+  "argv": ["python", "-P", "-m", "unrun", "{connection_file}"],
   "display_name": "Python 3 (unrun)",
   "language": "python",
   "interrupt_mode": "message",

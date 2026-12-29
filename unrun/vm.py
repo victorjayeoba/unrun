@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
 from typing import Protocol
@@ -189,14 +189,20 @@ class VirtaxMachines:
         )
         # Again until nothing is left: the last call of a proxy that was stopped may
         # only now have its effect.
-        found = True
-        while found:
+        found, failures = True, []
+        while found and not failures:
             found = False
             for things, remove in kinds:
                 for thing in things.list(labels={LABEL: name}):
                     found = True
-                    with suppress(virtax.Missing):
+                    try:
                         remove(thing.id)
+                    except virtax.Missing:
+                        pass
+                    except virtax.VirtaxError as error:
+                        failures.append(error)
+        if failures:
+            raise failures[0]
 
     def _launch_kernel(self, machine: str, key: str) -> None:
         connection = {

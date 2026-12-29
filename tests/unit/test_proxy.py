@@ -397,6 +397,8 @@ def test_a_machine_that_does_not_start_is_explained_under_the_cell(fake, tree):
     proxy = Proxy(fake, tree, b"k", free_endpoints(), kernel="k")
     with running(proxy):
         client = connect_client(proxy.listen, key="k")
+        info = client.kernel_info(reply=True, timeout=5)["content"]
+        assert info["language_info"]["name"] == "python"
         for code in ("a = 1", "%unrun"):
             assert run(client, code) == (
                 "UnrunError: create_kernel failed. Restart the kernel to try again."

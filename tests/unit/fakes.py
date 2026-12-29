@@ -1,4 +1,7 @@
 import itertools
+import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -11,7 +14,8 @@ from unrun.vm import PORTS, VmError
 
 class FakeMachines:
     """Real kernels on this computer in place of machines. What `start_from` starts
-    is a fresh kernel, so restored memory is only tested on virtax."""
+    is a fresh kernel, so restored memory is only tested on virtax. A machine is a file
+    in the folder, so that several processes can share them."""
 
     def __init__(self, folder):
         self.calls = []
@@ -20,26 +24,28 @@ class FakeMachines:
         self.start_delay = 0.0
         self.fail_next = set()
         self._folder = folder
-        self._kernels = {}
+        self._folder.mkdir(exist_ok=True)
+        self._processes = {}
         self._ids = itertools.count(1)
 
     def names(self):
         return [name for name, *_ in self.calls]
 
+    def machines(self):
+        files = self._folder.glob("*.json")
+        return sorted((f.stem for f in files), key=lambda name: int(name[1:]))
+
     def kill_kernel(self):
         """Kills the newest kernel, as running out of memory would."""
-        process, _ = list(self._kernels.values())[-1]
-        process.kill()
-        process.wait()
+        self._kill(self.machines()[-1])
 
     def close(self):
-        for process, _ in self._kernels.values():
-            process.kill()
-            process.wait()
+        for machine in self.machines():
+            self._kill(machine)
 
     def create_kernel(self, name, key):
         self._called("create_kernel", name, key)
-        self._key = key
+        (self._folder / "key").write_text(key)
         return self._launch()
 
     def capture(self, machine, name):
@@ -59,17 +65,21 @@ class FakeMachines:
 
     def connect(self, machine):
         self._called("connect", machine)
-        _, info = self._kernels[machine]
+        info = json.loads((self._folder / f"{machine}.json").read_text())
         return {name: f"tcp://127.0.0.1:{info[f'{name}_port']}" for name in PORTS}
 
     def remove(self, machine):
         self._called("remove", machine)
-        process, _ = self._kernels.pop(machine)
-        process.kill()
-        process.wait()
+        self._kill(machine)
+        (self._folder / f"{machine}.json").unlink()
 
     def remove_point(self, point):
         self._called("remove_point", point)
+
+    def remove_kernel(self, name):
+        self._called("remove_kernel", name)
+        for machine in self.machines():
+            self.remove(machine)
 
     def _called(self, name, *args):
         self.calls.append((name, *args))
@@ -78,14 +88,27 @@ class FakeMachines:
             raise VmError(f"{name} failed")
 
     def _launch(self):
-        machine = f"m{next(self._ids)}"
+        taken = self.machines()
+        machine = next(m for n in self._ids if (m := f"m{n}") not in taken)
         file = str(self._folder / f"{machine}.json")
-        _, info = write_connection_file(file, key=self._key.encode())
+        key = (self._folder / "key").read_bytes()
+        _, info = write_connection_file(file, key=key)
+        environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
             [sys.executable, "-m", "ipykernel_launcher", "-f", file],
+            env=environment,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        self._kernels[machine] = process, info
+        self._processes[machine] = process
+        (self._folder / f"{machine}.pid").write_text(str(process.pid))
         wait_until_listening(info[f"{channel}_port"] for channel in PORTS)
         return machine
+
+    def _kill(self, machine):
+        pid = self._folder / f"{machine}.pid"
+        if pid.exists():
+            os.kill(int(pid.read_text()), signal.SIGKILL)
+            pid.unlink()
+        if process := self._processes.pop(machine, None):
+            process.wait()

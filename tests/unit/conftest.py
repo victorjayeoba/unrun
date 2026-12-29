@@ -14,8 +14,8 @@ def fake(tmp_path):
 
 
 @pytest.fixture
-def tree(tmp_path):
-    return Tree(tmp_path / "tree.json")
+def tree():
+    return Tree()
 
 
 @pytest.fixture

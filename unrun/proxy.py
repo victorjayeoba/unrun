@@ -35,6 +35,10 @@ KERNEL_SOCKETS = {
 }
 
 
+class _ShutDown(Exception):
+    """Jupyter asked for it."""
+
+
 @dataclass
 class Cell:
     """A cell the kernel was given, until the kernel is done with it."""
@@ -105,8 +109,10 @@ class Proxy:
                 self._tasks.create_task(self._to_kernel("control"))
                 self._tasks.create_task(self._to_kernel("stdin"))
                 self._tasks.create_task(self._work())
+        except* _ShutDown:
+            pass
         finally:
-            self._context.destroy(linger=0)
+            self._context.destroy(linger=100)
 
     # Cells, one at a time
 
@@ -390,8 +396,20 @@ class Proxy:
     async def _to_kernel(self, channel: str) -> None:
         while True:
             frames = await self._lab[channel].recv_multipart()
+            if channel == "control" and wire.is_signed(frames, self._key):
+                request = wire.parse(frames)
+                if request.header["msg_type"] == "shutdown_request":
+                    await self._shut_down(request)
             await self._connected.wait()
             await self._kernel[channel].send_multipart(frames)
+
+    async def _shut_down(self, request: wire.Msg) -> None:
+        """Ends the proxy. The machine goes next, with the kernel in it."""
+        content = {"status": "ok", "restart": request.content.get("restart", False)}
+        reply = wire.reply(request, "shutdown_reply", content)
+        await self._lab["control"].send_multipart(wire.serialize(reply, self._key))
+        await self._publish(request, "shutdown_reply", content)
+        raise _ShutDown
 
     async def _from_kernel(self, kernel: dict, channel: str) -> None:
         while True:

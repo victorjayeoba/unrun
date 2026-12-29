@@ -1,7 +1,7 @@
 import base64
-import shutil
 import time
 
+import pytest
 import zmq
 from helpers import connect_client, reply_for, run, start
 from jupyter_client.session import Session
@@ -329,12 +329,6 @@ def test_output_that_is_not_utf_8_is_passed_on(client):
     assert run(client, "1 + 1") == "2"
 
 
-def test_a_full_disk_does_not_stop_the_kernel(client, tmp_path):
-    shutil.rmtree(tmp_path)
-    run(client, "a = 1")
-    assert run(client, "%tree") == "main: start, cell 1"
-
-
 def test_a_request_without_code_is_the_kernels_to_refuse(client, monkeypatch):
     monkeypatch.setattr(proxy_module, "LAST_WORD", 0.5)
     client.shell_channel.send(client.session.msg("execute_request", {}))
@@ -379,3 +373,17 @@ def test_a_point_that_could_not_be_stored_is_removed(client, fake):
     eventually(lambda: "remove_point" in fake.names())
     settled = [args[0] for name, *args in fake.calls if name == "settle"]
     assert ("remove_point", settled[1]) in fake.calls
+
+
+def test_a_shutdown_request_is_answered(client):
+    reply = client.shutdown(restart=True, reply=True, timeout=5)
+    assert reply["msg_type"] == "shutdown_reply"
+    assert reply["content"] == {"status": "ok", "restart": True}
+
+
+def test_the_proxy_ends_when_it_is_told_to_shut_down(client, proxy):
+    start(client, SLEEP)
+    client.shutdown(reply=True, timeout=5)
+    time.sleep(1)
+    with pytest.raises(TimeoutError):
+        client.kernel_info(reply=True, timeout=1)

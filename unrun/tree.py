@@ -1,10 +1,5 @@
-import json
-import logging
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from itertools import groupby
-from pathlib import Path
-
-log = logging.getLogger("unrun")
 
 CELL_POINTS_KEPT = 20
 
@@ -19,22 +14,15 @@ class Point:
 
 
 class Tree:
-    def __init__(self, path: Path):
-        self._path = path
+    def __init__(self):
         self._points: list[Point] = []
         self._branches: dict[str, dict] = {}
-        if path.exists():
-            saved = json.loads(path.read_text())
-            self._points = [Point(**point) for point in saved["points"]]
-            self._branches = saved["branches"]
 
     def add(self, point: Point) -> None:
         self._points.append(point)
-        self._save()
 
     def remove(self, point_id: str) -> None:
         self._points = [p for p in self._points if p.id != point_id]
-        self._save()
 
     def points(self, branch: str) -> list[Point]:
         """The branch's points, oldest first, from the point it started from."""
@@ -70,7 +58,6 @@ class Tree:
                 point.branch = origins[point.id]
         dropped = [p for p in later if p.id not in origins]
         self._points = [p for p in self._points if p not in dropped]
-        self._save()
         return dropped
 
     def set_branch(
@@ -79,7 +66,6 @@ class Tree:
         """Without `started_from`, a branch keeps the one it has."""
         origin = started_from or self._origin(name)
         self._branches[name] = {"machine": machine, "started_from": origin}
-        self._save()
 
     def branches(self) -> dict[str, str]:
         return {name: branch["machine"] for name, branch in self._branches.items()}
@@ -99,19 +85,6 @@ class Tree:
 
     def _origins(self) -> dict[str | None, str]:
         return {self._origin(name): name for name in self._branches}
-
-    def _save(self) -> None:
-        saved = {
-            "points": [asdict(p) for p in self._points],
-            "branches": self._branches,
-        }
-        # Written aside first, so a crash halfway cannot lose the whole tree.
-        new = self._path.with_suffix(".new")
-        try:
-            new.write_text(json.dumps(saved))
-            new.replace(self._path)
-        except OSError as error:
-            log.warning("could not save the points: %s", error)
 
 
 def _thin(points: list[Point], now: float) -> list[Point]:

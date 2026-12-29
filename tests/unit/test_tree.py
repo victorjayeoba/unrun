@@ -4,8 +4,8 @@ from unrun.tree import Point, Tree
 
 
 @pytest.fixture
-def tree(tmp_path):
-    return Tree(tmp_path / "t.json")
+def tree():
+    return Tree()
 
 
 def add_cells(tree, count, branch="main"):
@@ -123,20 +123,3 @@ def test_render(tree):
         "try, from cell 2: cell 3\n"
         "new, from cell 2"
     )
-
-
-def test_survives_reload(tmp_path):
-    tree = Tree(tmp_path / "t.json")
-    add_cells(tree, 2)
-    tree.set_branch("main", "m1")
-    tree.set_branch("try", "m2", started_from="p1")
-    again = Tree(tmp_path / "t.json")
-    assert again.points("main") == tree.points("main")
-    assert again.branches() == {"main": "m1", "try": "m2"}
-    assert ids(again.points("try")) == ["p1"]
-
-
-def test_a_tree_that_cannot_be_saved_still_works(tmp_path):
-    tree = Tree(tmp_path / "missing" / "t.json")
-    add_cells(tree, 2)
-    assert ids(tree.points("main")) == ["p0", "p1"]

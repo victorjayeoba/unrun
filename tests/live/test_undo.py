@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from helpers import reply_for, run, start
 
 
@@ -54,3 +55,43 @@ def test_unrun_after_the_kernel_died(client):
     assert reply_for(client, cell)["ename"] == "KernelDied"
     assert timed_undo(client) == "back to before cell 2"
     assert run(client, "keep") == "7"
+
+
+def test_unrun_brings_back_threads_and_c_objects(client):
+    run(
+        client,
+        "import sqlite3, threading, time\n"
+        "db = sqlite3.connect(':memory:', check_same_thread=False)\n"
+        "db.execute('create table t (x)')\n"
+        "ticks = []\n"
+        "def tick():\n"
+        "    while True: ticks.append(1); time.sleep(0.1)\n"
+        "threading.Thread(target=tick, daemon=True).start()",
+    )
+    run(client, "db.execute('drop table t'); ticks = None")
+    timed_undo(client)
+    assert run(client, "db.execute('select count(*) from t').fetchone()") == "(0,)"
+    assert run(client, "n = len(ticks); time.sleep(1); len(ticks) > n") == "True"
+
+
+def test_jupyters_stop_button_stops_the_cell(client):
+    cell = start(client, "import time; time.sleep(300)")
+    time.sleep(1)
+    client.parent.interrupt_kernel()
+    assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
+
+
+def test_restart_gives_a_fresh_kernel(client):
+    run(client, "a = 1")
+    client.parent.restart_kernel()
+    client.wait_for_ready(timeout=60)
+    assert run(client, "'a' in globals()") == "False"
+    assert run(client, "%tree") == "main: start"
+
+
+@pytest.mark.parametrize("seconds", [0.05, 0.15, 0.3])
+def test_stopping_in_the_middle_of_an_undo_leaves_nothing(client, seconds):
+    run(client, "a = 1")
+    start(client, "%unrun")
+    time.sleep(seconds)
+    client.parent.shutdown_kernel(now=True)

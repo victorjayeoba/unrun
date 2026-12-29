@@ -9,6 +9,12 @@ dependencies = ["jupyter_client==8.*", "virtax==0.1.25"]
 [dependency-groups]
 dev = ["ipykernel", "pytest"]
 
+[project.entry-points."jupyter_client.kernel_provisioners"]
+unrun = "unrun.provisioner:UnrunProvisioner"
+
+[tool.hatch.build.targets.wheel.shared-data]
+"kernelspec/kernel.json" = "share/jupyter/kernels/unrun/kernel.json"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

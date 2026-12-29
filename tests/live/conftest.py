@@ -1,9 +1,7 @@
 import pytest
 import virtax
-from helpers import connect_client, free_endpoints, running
+from jupyter_client import KernelManager
 
-from unrun.proxy import Proxy
-from unrun.tree import Tree
 from unrun.vm import BASE, VirtaxMachines
 
 
@@ -33,15 +31,18 @@ def machines(shared_machines, cluster):
 
 
 @pytest.fixture
-def client(machines, tmp_path):
-    """A client of a kernel in a virtax machine, through the proxy."""
-    machine = machines.create_kernel("t-proxy", key="k")
-    tree = Tree(tmp_path / "tree.json")
-    proxy = Proxy(machines, tree, b"k", free_endpoints(), machine, kernel="t-proxy")
-    with running(proxy):
-        client = connect_client(proxy.listen, key="k")
-        yield client
-        client.stop_channels()
+def client(machines, cluster):
+    """A client of the kernel that Jupyter calls unrun. Stopping it leaves nothing."""
+    before = _ids(cluster)
+    manager = KernelManager(kernel_name="unrun")
+    manager.start_kernel()
+    client = manager.client()
+    client.start_channels()
+    client.wait_for_ready(timeout=60)
+    yield client
+    client.stop_channels()
+    manager.shutdown_kernel()
+    assert _ids(cluster) - before == set()
 
 
 def _ids(cluster):

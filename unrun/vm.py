@@ -3,8 +3,9 @@ import json
 import logging
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import timedelta
+from functools import partial
 from typing import Protocol
 
 import virtax
@@ -16,6 +17,7 @@ PACKAGES = "ipykernel numpy pandas"
 BASE = "unrun-base"
 CPUS = 2
 MEMORY = 2 * 1024**3
+LABEL = "unrun-kernel"
 PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 5005}
 
 Endpoints = dict[str, str]
@@ -36,6 +38,7 @@ class Machines(Protocol):
     def wake(self, machine: str) -> None: ...
     def remove(self, machine: str) -> None: ...
     def remove_point(self, point: str) -> None: ...
+    def remove_kernel(self, name: str) -> None: ...
 
 
 @contextmanager
@@ -65,6 +68,7 @@ class VirtaxMachines:
         """The point every kernel starts from. The first call on a cluster makes it."""
         for point in self._client.point.list(name=BASE):
             if not point.failed:
+                self.settle(point.id)
                 return point.id
         machine = _arrived(
             self._client.machine.create(
@@ -88,12 +92,18 @@ class VirtaxMachines:
 
     @_vm_errors()
     def create_kernel(self, name: str, key: str) -> str:
-        machine = self.start_from(self.base(), name)
-        try:
-            self._launch_kernel(machine, key)
-        except (VmError, virtax.VirtaxError):
-            self.remove(machine)
-            raise
+        # Points, their disks and the machines started from them inherit the label,
+        # so remove_kernel finds them all, whatever stopped halfway.
+        labels = {LABEL: name}
+        base = self._client.point.get(self.base())
+        disk = self._client.disk.copy(base.disks[0].disk, labels=labels, wait=True)
+        start = self._client.image.point(base, disk=disk)
+        machine = _arrived(
+            self._client.machine.create(
+                start, name=name, labels=labels, devices=self._nets, wait=True
+            )
+        )
+        self._launch_kernel(machine, key)
         return machine
 
     @_vm_errors()
@@ -142,6 +152,9 @@ class VirtaxMachines:
 
     @_vm_errors()
     def remove(self, machine: str) -> None:
+        self._remove(machine)
+
+    def _remove(self, machine: str) -> None:
         for server in self._servers.pop(machine, []):
             self._loop.call_soon_threadsafe(server.close)
         self._client.machine.stop(machine, force=True, wait=True)
@@ -151,6 +164,18 @@ class VirtaxMachines:
     @_vm_errors()
     def remove_point(self, point: str) -> None:
         self._client.point.remove(point)
+
+    @_vm_errors()
+    def remove_kernel(self, name: str) -> None:
+        """Removes all there is of a kernel: its machines, points and disks."""
+        for things, remove in (
+            (self._client.machine, self._remove),
+            (self._client.point, self._client.point.remove),
+            (self._client.disk, partial(_once_let_go, self._client.disk.remove)),
+        ):
+            for thing in things.list(labels={LABEL: name}):
+                with suppress(virtax.Missing):
+                    remove(thing.id)
 
     def _launch_kernel(self, machine: str, key: str) -> None:
         connection = {

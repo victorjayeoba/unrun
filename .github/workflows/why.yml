@@ -6,11 +6,11 @@ jobs:
   why:
     name: ${{ matrix.kind }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        kind: [asis, nofile, early]
+        kind: [new1, new2, new3]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax

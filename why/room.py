@@ -49,7 +49,7 @@ while True:
 with running(proxy):
     client = connect_client(listen, key="k")
     run(client, code)
-    for n in range(1, 41):
+    for n in range(1, 61):
         cell = start(client, CELL % n)
         time.sleep(11.5)
         undo = start(client, "%unrun 0.5s")

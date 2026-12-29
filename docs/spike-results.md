@@ -203,4 +203,4 @@ Four rewinds for each of three loops, by 2 seconds each. The restored kernel is 
 | plain Python | 449 to 648 ms | 972 to 1,398 ms | 153 to 201 ms | 453 to 472 ms |
 | numpy on 32 MB | 785 to 1,337 ms | 1,631 to 3,813 ms | one step at most | |
 
-ipykernel can lose an interrupt that comes in the middle of a `print`: 12 of 303 on a Mac, without virtax. A second one always worked, so unrun sends another when the loop has not ended after 5 seconds.
+ipykernel can lose an interrupt that comes in the middle of a `print`, and the loop goes on. Without virtax, one sent as soon as a loop's output arrived was lost 12 of 303 times on a Mac and 19 of 62 times on a GitHub runner. The second one always worked. So unrun watches the output: a loop that still prints is told again after about a second, and a cell that has gone quiet after 5 seconds, because it may be saving something.

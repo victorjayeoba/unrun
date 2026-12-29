@@ -24,6 +24,14 @@ try:
 except KeyboardInterrupt:
     time.sleep(300)
 """
+LOUD = """
+import time
+try:
+    print('on'); time.sleep(300)
+except KeyboardInterrupt:
+    while True:
+        print('on'); time.sleep(0.05)
+"""
 SAVES = """
 import time
 try:
@@ -121,6 +129,15 @@ def test_a_stop_that_gets_lost_is_sent_again(client, fake, tree):
     start(client, SLEEP)
     eventually(lambda: len(inside(tree)) >= 3)
     assert "inside cell 1" in run(client, "%unrun 0.1s")
+
+
+def test_a_loop_that_prints_on_is_soon_stopped_again(client, fake, tree):
+    fake.goes_on = LOUD
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    asked = time.monotonic()
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    assert time.monotonic() - asked < 4
 
 
 def test_time_stands_still_between_cells(client, fake, tree):
@@ -230,12 +247,20 @@ def test_none_are_taken_while_the_server_is_half_full(client, fake, tree):
     cell = start(client, SLEEP)
     eventually(lambda: fake.names().count("pool_used") >= 2)
     assert not inside(tree)
-    fake.used = 0.1
-    eventually(lambda: inside(tree))
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     reply_for(client, cell)
     said = run(client, "a = 1")
     assert "inside cell 1" in said and "half" in said
+
+
+def test_they_come_again_once_there_is_room(client, fake, tree):
+    fake.used = 0.6
+    cell = start(client, SLEEP)
+    eventually(lambda: fake.names().count("pool_used") >= 2)
+    fake.used = 0.1
+    eventually(lambda: inside(tree))
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    reply_for(client, cell)
 
 
 def test_silent_code_does_not_hold_up_a_command(client, tree):

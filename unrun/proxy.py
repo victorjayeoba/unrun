@@ -40,8 +40,9 @@ LAST_WORD = 5
 MAKE_LIMIT = 2
 # Seconds a cell that a point caught in the middle may take to stop.
 STOP_LIMIT = 10
-# Seconds after which it is told to stop once more. It may be saving something.
+# Seconds after which it is told once more, when it is quiet and when it still talks.
 STOP_AGAIN = 5
+STOP_AGAIN_LOUD = 0.75
 # Seconds within which a kernel that lives answers.
 ANSWER_LIMIT = 2
 # Share of a worker's memory that the points inside a cell may take.
@@ -315,6 +316,7 @@ class Proxy:
             used = await self._vm(self._machines.pool_used)
             if cell.pool_before is None:
                 if used > POOL_SHARE:
+                    cell.due = clock() + self.mid_cell_every
                     raise VmError("points hold half of the server's memory already")
                 cell.pool_before = used
             if used - cell.pool_before > MID_SHARE:
@@ -612,14 +614,19 @@ class Proxy:
         return kernel, tasks
 
     async def _wait_for_stop(self, kernel: dict) -> None:
-        """Shell answers once the cell is over, and all it said is by then behind us."""
-        try:
-            async with asyncio.timeout(STOP_AGAIN):
-                await self._greet(kernel, "shell")
-        except TimeoutError:
-            # ipykernel can lose a stop that comes in the middle of a print.
-            await self._ask(kernel, "control", "interrupt_request")
-            await self._greet(kernel, "shell")
+        """Shell answers once the cell is over, and all it said is by then behind us.
+        ipykernel loses a stop that comes in the middle of a print, and such a cell goes
+        on printing. A quiet one may be saving something, so it is given more time."""
+        clock = asyncio.get_running_loop().time
+        asked, told = set(), clock()
+        while True:
+            asked.add(await self._ask(kernel, "shell", "kernel_info_request"))
+            answered, talks = await self._listen(kernel, asked)
+            if answered:
+                return
+            if clock() - told > (STOP_AGAIN_LOUD if talks else STOP_AGAIN):
+                await self._ask(kernel, "control", "interrupt_request")
+                told = clock()
 
     def _disconnect(self) -> None:
         for task in self._kernel_tasks:
@@ -631,14 +638,22 @@ class Proxy:
         asked = set()
         while True:
             asked.add(await self._ask(kernel, channel, "kernel_info_request"))
-            try:
-                async with asyncio.timeout(0.5):
-                    while True:
-                        msg = wire.parse(await kernel["iopub"].recv_multipart())
-                        if msg.parent_header.get("msg_id") in asked:
-                            return
-            except TimeoutError:
-                pass
+            answered, _ = await self._listen(kernel, asked)
+            if answered:
+                return
+
+    async def _listen(self, kernel: dict, asked: set[str]) -> tuple[bool, bool]:
+        """Whether an answer comes within half a second, and whether a cell talks."""
+        talks = False
+        try:
+            async with asyncio.timeout(0.5):
+                while True:
+                    msg = wire.parse(await kernel["iopub"].recv_multipart())
+                    if msg.parent_header.get("msg_id") in asked:
+                        return True, talks
+                    talks |= msg.parent_header.get("session") != self._session
+        except TimeoutError:
+            return False, talks
 
     async def _ask(self, kernel: dict, channel: str, msg_type: str) -> str:
         me = {"session": self._session, "username": "unrun", "version": "5.3"}

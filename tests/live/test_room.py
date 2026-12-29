@@ -27,4 +27,5 @@ def test_points_inside_a_cell_stay_within_their_share(client, machines):
     assert max(falls) > 0.1
     assert max(held) - held[0] < 0.6
     assert "inside cell 1" in run(client, "%unrun 1s")
-    assert run(client, "data.nbytes // 2**20") == "900"
+    # It may come after a word about points that were left out for want of room.
+    assert run(client, "data.nbytes // 2**20").endswith("900")

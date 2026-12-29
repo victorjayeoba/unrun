@@ -78,6 +78,8 @@ class FakeMachines:
             start(client, self.goes_on)
             while client.get_iopub_msg(timeout=20)["msg_type"] != "stream":
                 pass
+            # Not in the middle of its first print, which would swallow the stop.
+            time.sleep(0.2)
         return machine
 
     def pool_used(self):

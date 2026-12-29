@@ -1,4 +1,6 @@
 import asyncio
+import itertools
+import os
 import queue
 import socket
 import threading
@@ -90,11 +92,23 @@ def running(proxy):
 
 
 def free_endpoints():
-    sockets = {name: socket.create_server(("127.0.0.1", 0)) for name in PORTS}
-    ports = {name: s.getsockname()[1] for name, s in sockets.items()}
-    for s in sockets.values():
-        s.close()
-    return {name: f"tcp://127.0.0.1:{port}" for name, port in ports.items()}
+    return {name: f"tcp://127.0.0.1:{free_port()}" for name in PORTS}
+
+
+# Below the ports a system hands out by itself, and others for each process, so that no
+# other test takes one before it is listened on.
+FIRST_PORT = 20000 + os.getpid() % 24 * 500
+some_ports = itertools.cycle(range(FIRST_PORT, FIRST_PORT + 500))
+
+
+def free_port():
+    for port in some_ports:
+        with socket.socket() as found:
+            try:
+                found.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 
 def wait_until_listening(ports, seconds=20):

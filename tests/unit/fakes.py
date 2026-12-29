@@ -7,7 +7,7 @@ import sys
 import time
 from contextlib import suppress
 
-from helpers import start, wait_until_listening
+from helpers import free_port, start, wait_until_listening
 from jupyter_client import BlockingKernelClient
 from jupyter_client.connect import write_connection_file
 
@@ -136,7 +136,8 @@ class FakeMachines:
         machine = next(m for n in self._ids if (m := f"m{n}") not in taken)
         file = str(self._folder / f"{machine}.json")
         (self._folder / f"{machine}.name").write_text(name)
-        _, info = write_connection_file(file, key=self._key.encode())
+        ports = {f"{channel}_port": free_port() for channel in PORTS}
+        write_connection_file(file, key=self._key.encode(), **ports)
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
             [sys.executable, "-m", "ipykernel_launcher", "-f", file],
@@ -147,7 +148,7 @@ class FakeMachines:
         )
         self._processes[machine] = process
         (self._folder / f"{machine}.pid").write_text(str(process.pid))
-        wait_until_listening(info[f"{channel}_port"] for channel in PORTS)
+        wait_until_listening(ports.values())
         return machine
 
     def _signal(self, machine, number):

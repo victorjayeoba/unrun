@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeMachines
-from helpers import reply_for, run, start
+from helpers import free_port, reply_for, run, start
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
 from unrun import provisioner
-from unrun.vm import VmError
+from unrun.vm import PORTS, VmError
 
 
 def jupyter(folder):
@@ -30,7 +30,11 @@ def jupyter(folder):
     kernel.mkdir(parents=True)
     (kernel / "kernel.json").write_text(json.dumps(spec))
     specs = KernelSpecManager(kernel_dirs=[str(kernel.parent)])
-    return KernelManager(kernel_name="unrun", kernel_spec_manager=specs), fake
+    ports = {f"{channel}_port": free_port() for channel in PORTS}
+    manager = KernelManager(
+        kernel_name="unrun", kernel_spec_manager=specs, cache_ports=False, **ports
+    )
+    return manager, fake
 
 
 def connect(manager):

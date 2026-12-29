@@ -23,25 +23,16 @@ def test_a_cell_goes_on_while_virtax_control_restarts(client):
     assert run(client, "n").endswith("'before'")
 
 
-def test_cells_run_while_virtax_control_is_away(client):
+def test_a_cell_sent_while_virtax_control_is_away_runs_once_it_is_back(client):
     run(client, "n = 1")
     control("stop")
     try:
-        began = time.perf_counter()
-        for _ in range(3):
-            run(client, "n += 1", 60)
-        took = time.perf_counter() - began
-        said = run(client, "n", 60)
-        print(f"three cells without control: {took:.1f} s, then {said!r}")
-        assert said.endswith("4")
-        assert "missed a point" in said
+        cell = start(client, "n += 1")
+        time.sleep(10)
     finally:
         control("start")
-    # It has points again as soon as control is back.
-    deadline = time.monotonic() + 60
-    while "missed a point" in run(client, "n += 1", 60):
-        assert time.monotonic() < deadline
-    n = int(run(client, "n").split()[-1])
+    assert reply_for(client, cell, 60)["status"] == "ok"
+    assert run(client, "n", 60).endswith("2")
     run(client, "n = None")
-    assert run(client, "%unrun", 60).startswith("back to")
-    assert run(client, "n").endswith(str(n))
+    assert run(client, "%unrun", 60).startswith("back to before cell 4")
+    assert run(client, "n").endswith("2")

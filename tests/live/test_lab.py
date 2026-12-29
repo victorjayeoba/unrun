@@ -1,13 +1,12 @@
 import re
 import secrets
-import socket
 import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from helpers import wait_until_listening
+from helpers import free_port, wait_until_listening
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -36,8 +35,7 @@ train(0.005)"""
 
 @contextmanager
 def jupyterlab(folder, command=(sys.executable, "-m", "jupyterlab")):
-    with socket.create_server(("127.0.0.1", 0)) as free:
-        port = free.getsockname()[1]
+    port = free_port()
     token = secrets.token_hex()
     options = [f"--port={port}", "--no-browser", f"--ServerApp.root_dir={folder}"]
     options += [f"--IdentityProvider.token={token}"]

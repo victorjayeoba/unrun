@@ -47,13 +47,21 @@ def test_the_worst_of_what_should_be_high_is_the_lowest(results):
 def test_the_comparison_says_who_was_right(results):
     lines = comparison(results).splitlines()
     assert "| A thread that still runs | yes | no |" in lines
-    assert "unrun in [this run](https://example.test/1)" in lines[-1]
-    assert "Kishu in [this run](https://example.test/1)" in lines[-1]
+    assert lines[-1] == "Every answer is in [this run](https://example.test/1)."
+
+
+def test_the_comparison_names_each_run_when_there_are_two(results):
+    kishu = results / "correct-kishu.json"
+    kishu.write_text(kishu.read_text().replace("test/1", "test/2"))
+    last = comparison(results).splitlines()[-1]
+    assert "[unrun](https://example.test/1)" in last
+    assert "[Kishu](https://example.test/2)" in last
 
 
 def test_it_says_where_each_part_was_measured(results):
     said = table(results)
-    assert "[AMD EPYC 7763](https://example.test/1)" in said
+    assert said.count("https://example.test/1") == 1
+    assert "cells on AMD EPYC 7763" in said
     assert "inside a virtual machine" in said
 
 

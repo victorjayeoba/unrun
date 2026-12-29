@@ -92,15 +92,18 @@ def table(results: Path) -> str:
         lines.append(
             f"| {what} | {_said(median, unit)} | {_said(worst, unit)} | {len(samples)} |"
         )
-    places = [
-        f"{bench} on [{host['cpu']}]({host['run']})" for bench, host in hosts.items()
-    ]
     some = next(iter(hosts.values()))
+    one = all(host["run"] == some["run"] for host in hosts.values())
+    places = [
+        f"{bench} on " + (host["cpu"] if one else f"[{host['cpu']}]({host['run']})")
+        for bench, host in hosts.items()
+    ]
+    where = f", in [this run]({some['run']})" if one else ""
     nested = ", which is itself inside a virtual machine" if some["nested"] else ""
     lines += [
         "",
         f"virtax {some['virtax']} on one server with {some['cpus']} CPUs and "
-        f"{some['memory_gib']:.0f} GiB{nested}: {', '.join(places)}.",
+        f"{some['memory_gib']:.0f} GiB{nested}{where}: {', '.join(places)}.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -114,8 +117,11 @@ def comparison(results: Path) -> str:
     for case in tools["unrun"]["rows"]:
         right = [tool["rows"][case]["right"] for tool in tools.values()]
         lines.append(f"| {case} | {' | '.join('yes' if r else 'no' for r in right)} |")
-    runs = (f"{name} in [this run]({t['host']['run']})" for name, t in tools.items())
-    return "\n".join([*lines, "", f"Every answer: {', '.join(runs)}."]) + "\n"
+    unrun, kishu = (tool["host"]["run"] for tool in tools.values())
+    where = f"Every answer is in [this run]({unrun})."
+    if unrun != kishu:
+        where = f"The answers of [unrun]({unrun}) and of [Kishu]({kishu})."
+    return "\n".join([*lines, "", where]) + "\n"
 
 
 def _said(value: float, unit: str) -> str:

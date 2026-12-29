@@ -39,6 +39,9 @@ jobs:
       # The README installs virtax itself.
       - if: matrix.tests != 'readme'
         uses: ./.github/actions/virtax
+      # And on a new server, where apt knows no packages yet.
+      - if: matrix.tests == 'readme'
+        run: sudo rm -rf /var/lib/apt/lists/*
       - name: Test
         run: |
           [ ${{ matrix.tests }} = readme ] || source .virtax/env

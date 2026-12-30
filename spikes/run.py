@@ -1165,7 +1165,9 @@ def s23(times=10):
         point = machines.capture(first, name)
         machines.settle(point)
         # The whole story, from the one that nobody watched.
-        truth = json.loads(run(kernel, "print(losses)", timeout=60))
+        truth = json.loads(
+            run(kernel, "import json; print(json.dumps(losses))", timeout=60)
+        )
         step = next(i for i, loss in enumerate(truth, 1) if loss > 10)
 
         began = time.monotonic()
@@ -1200,7 +1202,9 @@ def s23(times=10):
         lap("let out")
         out = reaches_out(stopper)
         answers(other)
-        at, loss = json.loads(run(other, "print([step, float(loss)])"))
+        at, loss = json.loads(
+            run(other, "import json; print(json.dumps([step, float(loss)]))")
+        )
         row = {
             "true_step": step,
             "stopped_at": at,

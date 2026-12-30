@@ -1,2 +1,2 @@
-virtax==0.1.26
+virtax==0.1.27
 jupyter_client==8.*

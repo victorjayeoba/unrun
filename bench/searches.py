@@ -6,9 +6,12 @@ import random
 import re
 import sys
 
+from run import RESULTS, host, notebook, seconds
+
+# It puts the folder of `helpers` on the path.
+# isort: split
 from helpers import reply_for, run, start
 from rewinds import wait_for_output
-from run import RESULTS, host, notebook, seconds
 
 SET_UP = """
 import json, os, time

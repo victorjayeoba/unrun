@@ -2,6 +2,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PORTS_OF_PROCESS_24 = """
 import os
 os.getpid = lambda: 24
@@ -27,3 +29,9 @@ def test_two_processes_at_once_do_not_get_the_same_ports():
     for process in processes:
         process.communicate("\n")
     assert len(set(ports)) == 15
+
+
+@pytest.mark.parametrize("script", ["run", "rewinds", "searches", "record_page"])
+def test_a_bench_script_finds_what_it_needs_by_itself(script):
+    bench = Path(__file__).parents[2] / "bench"
+    subprocess.run([sys.executable, "-c", f"import {script}"], cwd=bench, check=True)

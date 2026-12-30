@@ -10,8 +10,11 @@ import time
 from pathlib import Path
 
 import work
-from helpers import reply_for, run, start
 from run import RESULTS, host, notebook, seconds, taken_back
+
+# It puts the folder of `helpers` on the path.
+# isort: split
+from helpers import reply_for, run, start
 
 BEGIN = """
 work = Work({seed}, "work.bin")

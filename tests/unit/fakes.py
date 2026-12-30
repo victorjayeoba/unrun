@@ -14,6 +14,9 @@ from jupyter_client.connect import write_connection_file
 from unrun.vm import OPTIONS, PORTS, VmError
 
 
+KERNEL = "from unrun.guest import main; main()"
+
+
 class FakeMachines:
     """Real kernels on this computer in place of machines. What `start_from` starts
     is a fresh kernel, so restored memory is only tested on virtax. A machine is a file
@@ -74,7 +77,7 @@ class FakeMachines:
         time.sleep(self.settle_delay)
         self.calls.append(("settled", point))
 
-    def start_from(self, point, name):
+    def start_from(self, point, name, quiet=False):
         self._called("start_from", point, name)
         time.sleep(self.start_delay)
         machine = self._launch(name)
@@ -146,7 +149,7 @@ class FakeMachines:
         write_connection_file(file, key=self._key.encode(), **ports)
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
-            [sys.executable, "-m", "ipykernel_launcher", "-f", file, *OPTIONS.split()],
+            [sys.executable, "-c", KERNEL, "-f", file, *OPTIONS.split()],
             env=environment,
             start_new_session=True,  # a machine outlives the process that made it
             stdout=subprocess.DEVNULL,

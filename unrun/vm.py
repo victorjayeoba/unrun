@@ -4,8 +4,10 @@ import logging
 import threading
 import time
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import Protocol
 
 import virtax
@@ -36,6 +38,9 @@ PORTS = {"shell": 5001, "iopub": 5002, "stdin": 5003, "control": 5004, "hb": 500
 # the user's own code draws next.
 OPTIONS = "--HistoryManager.hist_file=:memory: --InteractiveShell.enable_tip=False"
 
+# /run is in memory, so this too leaves the disk alone.
+KERNEL = "import sys; sys.path.append('/run/unrun'); import guest; guest.main()"
+
 # Held while making what all kernels share: JupyterLab can start two at once.
 _shared = threading.Lock()
 
@@ -51,7 +56,8 @@ class Machines(Protocol):
     def create_kernel(self, name: str, key: str) -> str: ...
     def capture(self, machine: str, name: str) -> str: ...
     def settle(self, point: str) -> None: ...
-    def start_from(self, point: str, name: str) -> str: ...
+    def start_from(self, point: str, name: str, quiet: bool = False) -> str: ...
+    def let_out(self, machine: str) -> None: ...
     def connect(self, machine: str) -> Endpoints: ...
     def pool_used(self) -> float: ...
     def busy(self, machine: str) -> bool: ...
@@ -172,11 +178,18 @@ class VirtaxMachines:
         _wait(lambda: _ready(self._client.point.get(point)), 300, "storing the point")
 
     @_vm_errors()
-    def start_from(self, point: str, name: str) -> str:
+    def start_from(self, point: str, name: str, quiet: bool = False) -> str:
+        """A quiet one reaches nothing outside until it is let out."""
         start = self._client.image.point(point)
+        nets = [replace(net, egress=not quiet) for net in self._nets]
         return _arrived(
-            self._client.machine.create(start, name=name, devices=self._nets, wait=True)
+            self._client.machine.create(start, name=name, devices=nets, wait=True)
         )
+
+    @_vm_errors()
+    def let_out(self, machine: str) -> None:
+        for net in self._nets:
+            self._client.machine.egress(machine, net.name, True)
 
     @_vm_errors()
     def connect(self, machine: str) -> Endpoints:
@@ -272,9 +285,11 @@ class VirtaxMachines:
         self._client.fs.write(
             machine, "/run/unrun/connection.json", json.dumps(connection).encode()
         )
-        launch = f"python -m ipykernel_launcher -f /run/unrun/connection.json {OPTIONS}"
+        guest = Path(__file__).with_name("guest.py").read_bytes()
+        self._client.fs.write(machine, "/run/unrun/guest.py", guest)
+        options = f"-f /run/unrun/connection.json {OPTIONS}".split()
         self._client.inside.exec(
-            machine, launch.split(), keep=True, as_="kernel"
+            machine, ["python", "-c", KERNEL, *options], keep=True, as_="kernel"
         ).close()
         listening = f"bash -c '</dev/tcp/127.0.0.1/{PORTS['iopub']}' 2>/dev/null"
         self._sh(machine, f"until {listening}; do sleep 0.05; done", timeout=60)

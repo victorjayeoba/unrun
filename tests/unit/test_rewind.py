@@ -88,7 +88,7 @@ def test_a_long_cell_draws_the_same_random_numbers(client, fake):
 def test_silent_code_gets_no_points_inside(client, fake):
     run(client, "import time; time.sleep(1)", silent=True)
     run(client, "a = 1")
-    eventually(lambda: captures(fake) == ["k-main-c0", "k-main-c1"])
+    eventually(lambda: captures(fake) == ["k-main-c0", "k-main-c0", "k-main-c1"])
 
 
 def test_unrun_goes_back_inside_the_running_cell(client, fake, tree):

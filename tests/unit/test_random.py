@@ -85,7 +85,7 @@ class StatefulMachines(FakeMachines):
             self.taken[point] = None
         return point
 
-    def start_from(self, point, name):
+    def start_from(self, point, name, quiet=False):
         assert ("remove_point", point) not in self.calls
         if self.taken[point] is None:
             raise VmError(DEAD_POINT)

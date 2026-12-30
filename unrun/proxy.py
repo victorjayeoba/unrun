@@ -179,6 +179,10 @@ class Proxy:
         self._died = False
         # What the user has yet to be told, one text of each kind.
         self._warnings: dict[str, str] = {}
+        # Whether something other than a cell had the kernel do something since its last
+        # point.
+        self._touched = False
+        self._replies: dict[str, asyncio.Future] = {}
         # What the pool held before the points inside the last long cell.
         self._before_mids: float | None = None
         # The least the pool has held since this kernel last gave up its points.
@@ -250,6 +254,8 @@ class Proxy:
                 self._waiting.append((request, frames))
                 self._news.set()
             else:
+                # A widget's callback can change anything.
+                self._touched |= request.header["msg_type"].startswith("comm_")
                 # Never held behind a cell, which may be waiting for just this message.
                 self._tasks.create_task(self._forward("shell", frames))
 
@@ -271,8 +277,10 @@ class Proxy:
 
     async def _run_cell(self, request: wire.Msg, frames: list[bytes]) -> None:
         self._running = cell = Cell(request)
+        self._touched |= not cell.numbered
         if cell.numbered:
-            await self._make_room()
+            if not await self._make_room() and await self._has_changed():
+                await self._renew_point()
             # The kernel says so too, but an undo may come before that.
             self._last_cell = self._done_cell + 1
             self._behind = time.time() - self._moment
@@ -524,6 +532,29 @@ class Proxy:
         self._warnings = warnings
         return await self._take_point("cell")
 
+    async def _has_changed(self) -> bool:
+        """Whether the kernel may not be in the state of its last point any more. A
+        thread, a task or a process that a cell has started goes on after it."""
+        if self._touched:
+            return True
+        said = await self._consult("rest")
+        return bool(said and said["at_work"])
+
+    async def _renew_point(self) -> None:
+        points = self._tree.points(self._branch)
+        if not await self._take_point("cell") or not points:
+            return
+        old = points[-1]
+        if (old.kind, old.cell) == ("cell", self._done_cell):
+            if not self._tree.starts_a_branch(old.id):
+                self._tree.remove(old.id)
+                self._tasks.create_task(self._remove_once_stored(old))
+
+    async def _remove_once_stored(self, point: Point) -> None:
+        if point.id in self._settling:
+            await asyncio.wait([self._settling[point.id]])
+        await self._tidy(self._machines.remove_point, point.id)
+
     async def _hold_too_much(self) -> bool:
         """Whether points hold more than half of the memory, and a good part of it since
         this kernel last gave up its own. The rest may be other notebooks'."""
@@ -600,6 +631,7 @@ class Proxy:
         else:
             cell, at = self._done_cell, self._moment
             name = f"{self._name}-{self._branch}-c{cell}"
+        self._touched = False
         made = await self._make(self._machines.capture, self._machine, name)
         # Only now, so that a point inside a cell is never newer than it says.
         at = at or self._now()
@@ -976,9 +1008,11 @@ class Proxy:
         except TimeoutError:
             return False, talks
 
-    async def _ask(self, kernel: dict, channel: str, msg_type: str) -> str:
+    async def _ask(
+        self, kernel: dict, channel: str, msg_type: str, content: dict | None = None
+    ) -> str:
         me = {"session": self._session, "username": "unrun", "version": "5.3"}
-        request = wire.reply(wire.Msg([], me, {}, {}, {}), msg_type, {})
+        request = wire.reply(wire.Msg([], me, {}, {}, {}), msg_type, content or {})
         await kernel[channel].send_multipart(wire.serialize(request, self._key))
         return request.header["msg_id"]
 
@@ -991,6 +1025,19 @@ class Proxy:
         except TimeoutError:
             return False
         return True
+
+    async def _consult(self, do: str, **more) -> dict | None:
+        """What unrun's own part of the kernel says. Nothing when it does not answer."""
+        content = {"do": do, **more}
+        asked = await self._ask(self._kernel, "control", "unrun_request", content)
+        self._replies[asked] = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(ANSWER_LIMIT):
+                return await self._replies[asked]
+        except TimeoutError:
+            return None
+        finally:
+            del self._replies[asked]
 
     async def _to_kernel(self, channel: str) -> None:
         while True:
@@ -1027,6 +1074,9 @@ class Proxy:
             msg = wire.parse(frames)
             if msg.parent_header.get("session") == self._session:
                 self._answered.set()
+                reply = self._replies.get(msg.parent_header["msg_id"])
+                if reply and channel == "control" and not reply.done():
+                    reply.set_result(msg.content)
                 continue
             cell = self._running
             if cell and msg.parent_header.get("msg_id") == cell.id:

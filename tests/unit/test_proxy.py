@@ -60,7 +60,44 @@ def test_silent_code_gets_no_point(client, fake):
     run(client, "a = 2", silent=True)
     run(client, "a = 3", store_history=False)
     assert run(client, "a") == "3"
-    eventually(lambda: fake.names().count("capture") == 3)
+    eventually(lambda: fake.names().count("capture") == 4)
+    names = [args[-1] for name, *args in fake.calls if name == "capture"]
+    # What it changed belongs to the state before the next cell.
+    assert names == ["k-main-c0", "k-main-c1", "k-main-c1", "k-main-c2"]
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        "threading.Thread(target=time.sleep, args=[1.5]).start()",
+        "asyncio.create_task(asyncio.sleep(1.5))",
+        "p = subprocess.Popen(['sleep', '1.5'])",
+    ],
+)
+def test_the_state_before_a_cell_has_what_went_on_since_the_last(client, fake, work):
+    def taken():
+        return [args[-1] for name, *args in fake.calls if name == "capture"]
+
+    run(client, "import asyncio, subprocess, threading, time")
+    run(client, work)
+    eventually(lambda: len(taken()) == 3)
+    run(client, "a = 1")
+    eventually(lambda: len(taken()) == 5)
+    assert taken()[3:] == ["k-main-c2", "k-main-c3"]
+    # Only the newer of the two is of use.
+    assert run(client, "%tree") == "main: start, cell 1, cell 2, cell 3"
+    time.sleep(1.5)
+    run(client, "a = 2")
+    eventually(lambda: len(taken()) == 6)
+
+
+def test_a_widget_can_change_the_state_between_cells(client, fake):
+    run(client, "a = 1")
+    client.shell_channel.send(client.session.msg("comm_msg", {"comm_id": "x"}))
+    time.sleep(0.3)
+    run(client, "a = 2")
+    names = [args[-1] for name, *args in fake.calls if name == "capture"]
+    assert names[:3] == ["k-main-c0", "k-main-c1", "k-main-c1"]
 
 
 def test_a_cell_sent_during_a_capture_waits_for_it(client, fake):

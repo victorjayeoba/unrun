@@ -16,13 +16,17 @@ class Work:
 
     def __init__(self, seed, path):
         self.seed, self.at, self.objects, self.chain = seed, [], [], ""
+        # Seconds of work, without the time that a snapshot slept.
+        self.went = 0.0
         self.memory, self.path = bytearray(32 * 2**20), path
         self.file = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC)
         self.rows = sqlite3.connect(":memory:", isolation_level=None)
         self.rows.execute("create table steps (n, name)")
 
     def step(self):
-        self.at.append(time.time())
+        now = time.time()
+        self.went += min(now - self.at[-1], 1) if self.at else 0
+        self.at.append(now)
         n = len(self.at)
         name = digest((self.seed, n)).hexdigest()
         self.objects.append({n: name})

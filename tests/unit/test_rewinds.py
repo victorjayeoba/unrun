@@ -129,3 +129,13 @@ def test_a_real_stop_leaves_what_is_accepted(tmp_path):
         cell.send_signal(signal.SIGINT)
         said = json.loads(cell.communicate()[0])
         assert mistake(said, 7, [7], time.time(), time.time()) is None
+
+
+def test_the_time_that_a_snapshot_slept_is_no_work(tmp_path, monkeypatch):
+    """Or a cell would be at its end as soon as it is gone back into."""
+    clock = iter([10.0, 10.5, 110.5, 111.0])
+    monkeypatch.setattr(work.time, "time", lambda: next(clock))
+    working = work.Work(1, tmp_path / "work.bin")
+    for _ in range(4):
+        working.step()
+    assert working.went == 2

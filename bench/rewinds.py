@@ -22,13 +22,13 @@ print("on")
 """
 LOOPS = {
     "a loop": """
-while time.time() - work.at[0] < {limit}:
+while work.went < {limit}:
     work.step()
     time.sleep(0.01)
 """,
     "a function that catches errors": """
 def go_on():
-    while time.time() - work.at[0] < {limit}:
+    while work.went < {limit}:
         try:
             work.step()
         except Exception as error:
@@ -38,7 +38,7 @@ go_on()
 """,
     "long calls into C": """
 from hashlib import pbkdf2_hmac
-while time.time() - work.at[0] < {limit}:
+while work.went < {limit}:
     work.step()
     pbkdf2_hmac("sha256", work.chain.encode(), b"", 500_000)
 """,

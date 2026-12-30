@@ -82,6 +82,21 @@ def test_unrun_brings_back_threads_and_c_objects(client):
     assert run(client, "n = len(ticks); time.sleep(1); len(ticks) > n") == "True"
 
 
+def test_unrun_keeps_what_a_thread_did_since_the_last_cell(client):
+    run(
+        client,
+        "import threading, time\n"
+        "results = []\n"
+        "def work():\n"
+        "    for n in range(30): time.sleep(0.05); results.append(n)\n"
+        "threading.Thread(target=work).start()",
+    )
+    time.sleep(3)
+    run(client, "harmless = 1")
+    timed_undo(client)
+    assert run(client, "len(results), 'harmless' in globals()") == "(30, False)"
+
+
 def test_jupyters_stop_button_stops_the_cell(client):
     cell = start(client, "import time; time.sleep(300)")
     time.sleep(1)

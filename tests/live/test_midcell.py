@@ -84,14 +84,13 @@ def test_a_point_that_dies_again_is_passed_over_for_the_one_before(client, clust
     assert run(client, "800 < len(numbers) < 1500") == "True"
 
 
-def test_the_next_cell_lets_go_of_the_points_inside_the_last(client, cluster):
-    run(client, "import time; time.sleep(12)")
-    names = [point.name for point in cluster.point.list()]
-    assert sum(name.endswith("-c1-mid") for name in names) == 1
+def test_a_look_at_the_result_leaves_the_way_back_into_the_cell(client):
+    end = COUNT.replace("LAST", "2200").replace("END", "break")
+    assert reply_for(client, start(client, end), 60)["status"] == "ok"
     began = time.perf_counter()
-    assert run(client, "1 + 1") == "2"
+    assert run(client, "len(numbers)") == "2200"
     print(f"the cell after a long one: {(time.perf_counter() - began) * 1000:.0f} ms")
-    assert run(client, "%tree") == "main: start, cell 1, cell 2"
-    names = [point.name for point in cluster.point.list()]
-    assert not [name for name in names if name.endswith("-mid")]
-    assert timed_undo(client) == "back to before cell 2"
+    assert "inside cell 1" in run(client, "%tree")
+    assert "inside cell 1" in timed_undo(client, "%unrun 3s")
+    assert run(client, "800 < len(numbers) < 2000") == "True"
+    assert run(client, "numbers == list(range(len(numbers)))") == "True"

@@ -37,6 +37,7 @@ def test_an_idle_kernel_gives_its_memory_back(machines, cluster):
             began = time.perf_counter()
             said = run(client, "next(turns), int(data[0]) == first", timeout=60)
             print(f"the first cell: {(time.perf_counter() - began) * 1000:.0f} ms")
-            assert said == "(1, True)"
+            # The snapshots inside a cell that made so much may have gone. It says so.
+            assert said.splitlines()[-1] == "(1, True)"
         assert run(client, "%unrun") == "back to before cell 4"
         client.stop_channels()

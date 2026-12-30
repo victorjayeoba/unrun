@@ -88,11 +88,15 @@ def test_a_kernel_that_ran_a_cell_is_at_rest(kernel):
         "import asyncio; t = asyncio.create_task(asyncio.sleep(1))",
     ],
 )
-def test_what_a_cell_left_running_is_at_work_until_it_ends(kernel, work):
+def test_what_a_cell_left_running_counts_until_the_next_cell(kernel, work):
     client = kernel()
     run(client, f"import time; {work}")
     assert at_work(client)
-    eventually(lambda: not at_work(client))
+    time.sleep(1.5)
+    # It has ended, but not before the cell did.
+    assert at_work(client)
+    run(client, "a = 1")
+    assert not at_work(client)
 
 
 def test_a_cell_stands_still_before_its_first_line(kernel):

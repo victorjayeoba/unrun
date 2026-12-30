@@ -111,6 +111,8 @@ class Guest:
         self._loop: asyncio.AbstractEventLoop | None = None
         # The threads a kernel has before the first cell.
         self._own_threads: set[threading.Thread] | None = None
+        # Whether the last cell left something running, which may have ended since.
+        self._left_work = False
         self._watch: Watch | None = None
         kernel.control_handlers["unrun_request"] = self._answer
         kernel.shell.events.register("pre_run_cell", self._begin)
@@ -121,13 +123,14 @@ class Guest:
         self._own_threads = self._own_threads or set(threading.enumerate())
 
     def _end(self, result) -> None:
+        self._left_work = self._is_at_work()
         if self._watch:
             self._watch.end()
 
     async def _answer(self, stream, ident, parent) -> None:
         match parent["content"]:
             case {"do": "rest"}:
-                said = {"at_work": self._is_at_work()}
+                said = {"at_work": self._left_work or self._is_at_work()}
             case {"do": "judge", "condition": condition}:
                 said = {"true": self._judge_now(Judge(condition))}
             case {"do": "watch", "condition": condition}:

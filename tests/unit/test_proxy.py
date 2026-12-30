@@ -88,7 +88,10 @@ def test_the_state_before_a_cell_has_what_went_on_since_the_last(client, fake, w
     assert run(client, "%tree") == "main: start, cell 1, cell 2, cell 3"
     time.sleep(1.5)
     run(client, "a = 2")
-    eventually(lambda: len(taken()) == 6)
+    run(client, "a = 3")
+    # It ended after cell 3, so the state before cell 4 is a new one. Then all is quiet.
+    eventually(lambda: len(taken()) == 8)
+    assert taken()[5:] == ["k-main-c3", "k-main-c4", "k-main-c5"]
 
 
 def test_a_widget_can_change_the_state_between_cells(client, fake):

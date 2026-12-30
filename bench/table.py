@@ -59,7 +59,7 @@ TABLE = [
     ("`%branch`", "branch", "%branch", "s"),
     ("`%switch`", "branch", "%switch", "s"),
     (
-        "The first cell after the machine slept, with 1 GiB of data",
+        "A cell that reads one number of 1 GiB, after the machine slept",
         "sleep",
         "the first cell after sleep",
         "s",
@@ -124,9 +124,9 @@ def comparison(results: Path) -> str:
     return "\n".join([*lines, "", where]) + "\n"
 
 
-def rewinds(results: Path) -> str:
+def count(folder: Path, what: str) -> list[str]:
     cells, right, times, runs = {}, 0, 0, set()
-    counted = _counted(results / "rewinds")
+    counted = _counted(folder)
     for head, lines in counted:
         # One that never came is in no line, and counts as wrong.
         times += head["times"]
@@ -140,13 +140,25 @@ def rewinds(results: Path) -> str:
         f"**{right:,} of {times:,} were right**, on {len(counted)} servers with "
         f"{in_one} in each notebook, in [this run]({run}).",
         "",
-        "| The cell | Rewinds | Right | Half took less than | Slowest |",
+        f"| The cell | {what} | Right | Half took less than | Slowest |",
         "| --- | --- | --- | --- | --- |",
     ]
     for cell, all_took in sorted(cells.items(), key=lambda item: -len(item[1])):
         took = [seconds for seconds in all_took if seconds is not None]
         times_said = f"{_said(statistics.median(took), 's')} | {_said(max(took), 's')}"
         lines.append(f"| {cell} | {len(all_took)} | {len(took)} | {times_said} |")
+    return lines
+
+
+def searches(results: Path) -> str:
+    lines = count(results / "searches", "Searches")
+    unseen, *_ = count(results / "unseen", "Searches")
+    lines += ["", f"In programs that no earlier round had seen, {unseen}"]
+    return "\n".join(lines) + "\n"
+
+
+def rewinds(results: Path) -> str:
+    lines = count(results / "rewinds", "Rewinds")
     long = _counted(results / "one-notebook")
     [often] = {head["times"] for head, _ in long}
     misses = [line["number"] for _, lines in long for line in lines if line["wrong"]]
@@ -169,7 +181,12 @@ def _said(value: float, unit: str) -> str:
 
 
 def fill(page: str, results: Path) -> str:
-    parts = (("rewinds", rewinds), ("comparison", comparison), ("numbers", table))
+    parts = (
+        ("searches", searches),
+        ("rewinds", rewinds),
+        ("comparison", comparison),
+        ("numbers", table),
+    )
     for name, write in parts:
         start, end = f"<!-- {name} -->\n", f"<!-- /{name} -->"
         if start not in page or end not in page:

@@ -1,27 +1,27 @@
 {
   "about": "An idle kernel that holds 1 GiB.",
   "host": {
-    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
     "cpus": 4,
     "memory_gib": 15.6,
     "nested": true,
     "kernel": "7.0.0-1024-azure",
-    "virtax": "0.1.26",
-    "commit": "c0545b64bd4ce106b97d8ea35cfcc784d5197c01",
-    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52530055412"
+    "virtax": "0.1.27",
+    "commit": "2c9ddad9b8485ee44d000081cde4d5f476bc9bb7",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52741592495"
   },
   "rows": {
     "the first cell after sleep": [
-      1.0702,
-      0.824,
-      0.8505,
-      0.8965
+      0.5686,
+      0.5578,
+      0.5714,
+      0.5694
     ],
     "MiB given back": [
-      1787,
-      2070,
-      1880,
-      1729
+      1893,
+      1765,
+      1797,
+      1767
     ]
   }
 }

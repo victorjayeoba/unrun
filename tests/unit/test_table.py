@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from table import TABLE, _said, comparison, fill, rewinds, table
+from table import TABLE, _said, comparison, fill, rewinds, searches, table
 
 HOST = {
     "cpu": "AMD EPYC 7763",
@@ -34,6 +34,8 @@ def results(tmp_path):
         still, killed = "still ran", "killed the kernel"
         ends = [(still, None), (still, None), (killed, None), (killed, None)]
         write_rewinds(tmp_path, seed, ends)
+    write_rewinds(tmp_path, 3, [("ended", None)] * 3 + [("ended", "no")], 4, "searches")
+    write_rewinds(tmp_path, 4, [("ended", None)] * 4, 4, "unseen")
     return tmp_path
 
 
@@ -97,6 +99,13 @@ def test_a_rewind_that_never_came_is_not_right(results):
     assert "**6 of 8 were right**" in rewinds(results)
 
 
+def test_the_searches_are_counted_the_same_way(results):
+    said = searches(results)
+    assert "**3 of 4 were right**" in said
+    assert "| ended | 4 | 3 | 1.00 s | 1.50 s |" in said.splitlines()
+    assert "no earlier round had seen, **4 of 4 were right**" in said.splitlines()[-1]
+
+
 def test_it_says_how_often_one_notebook_can_be_rewound(results):
     last = rewinds(results).splitlines()[-1]
     assert "2 more notebooks 6 times each" in last
@@ -118,6 +127,7 @@ def test_it_does_not_call_a_real_server_a_virtual_machine(results):
 
 def test_only_what_is_between_the_marks_changes(results):
     page = (
+        "<!-- searches -->\nold\n<!-- /searches -->\n"
         "<!-- rewinds -->\nold\n<!-- /rewinds -->\n"
         "before\n<!-- comparison -->\nold\n<!-- /comparison -->\n"
         "between\n<!-- numbers -->\nold\n<!-- /numbers -->\nafter\n"

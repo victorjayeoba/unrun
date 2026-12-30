@@ -165,12 +165,27 @@ def test_a_cell_that_still_runs_is_ended(client):
     assert run(client, "n") == "30"
 
 
+DIES = "import os\nleft = 0\nleft = 3\nleft = 0\nos.kill(os.getpid(), 9)"
+
+
 def test_a_kernel_that_died_comes_back_before_the_line(client):
-    dies = "import os\nleft = 0\nleft = 3\nleft = 0\nos.kill(os.getpid(), 9)"
     run(client, "a = 1")
-    assert reply_for(client, start(client, dies))["ename"] == "KernelDied"
+    assert reply_for(client, start(client, DIES))["ename"] == "KernelDied"
     said = run(client, "%unrun left < 1", 60)
     assert "line 4: left = 0" in said and "left: 3, then 0" in said
+    assert run(client, "left") == "3"
+
+
+def test_what_a_dead_kernel_did_not_run_is_not_searched(client, proxy):
+    proxy.dead_after = 1.0
+    run(client, "a = 1")
+    assert reply_for(client, start(client, DIES))["ename"] == "KernelDied"
+    time.sleep(1)
+    refused = "left = 7\nleft = 0"
+    assert reply_for(client, start(client, refused))["ename"] == "KernelDied"
+    said = run(client, "%unrun left < 1", 60)
+    assert "line 4: left = 0" in said and "left: 3, then 0" in said
+    assert "inside cell 2" in said
     assert run(client, "left") == "3"
 
 

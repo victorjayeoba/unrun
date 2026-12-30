@@ -286,11 +286,13 @@ class Proxy:
         if cell.numbered:
             if not await self._make_room() and await self._has_changed():
                 await self._renew_point()
-            # The kernel says so too, but an undo may come before that.
-            self._last_cell = self._done_cell + 1
-            self._behind = time.time() - self._moment
-            self._began[self._branch, self._last_cell] = self._moment
-            self._sent[self._branch, self._last_cell] = frames
+            # A dead kernel does not run it, and the cell that killed it stays the last.
+            if not (self._died and self._last_cell > self._done_cell):
+                # The kernel says so too, but an undo may come before that.
+                self._last_cell = self._done_cell + 1
+                self._behind = time.time() - self._moment
+                self._began[self._branch, self._last_cell] = self._moment
+                self._sent[self._branch, self._last_cell] = frames
             cell.every = self.mid_cell_every
             cell.due = asyncio.get_running_loop().time() + cell.every
             if cell.stopped and not cell.over:

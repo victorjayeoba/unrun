@@ -50,6 +50,8 @@ STOP_AGAIN_LOUD = 0.75
 ANSWER_LIMIT = 2
 # Share of a worker's memory that the points inside a cell may take.
 MID_SHARE = 0.25
+# Share of it that they may still take once another cell runs.
+KEEP_SHARE = MID_SHARE / 2
 # Share of it that all points may hold before there are none inside a cell.
 POOL_SHARE = 0.5
 # Seconds a cell waits for the points inside the last one to be stored.
@@ -59,7 +61,7 @@ STORE_LIMIT = 2
 MERGE_LIMIT = 10
 # Seconds that %unrun 30s may go back further than that. For longer ones it is as many
 # as were asked for.
-MORE = 60
+MORE = 20
 
 LAB_SOCKETS = {
     "shell": zmq.ROUTER,
@@ -165,8 +167,9 @@ class Proxy:
         # The last cell the kernel was given, and the last one it got to the end of.
         self._last_cell = self._done_cell = 0
         self._began: dict[tuple[str, int], float] = {}
-        # The moment that a kernel between two cells is still in.
-        self._moment = 0.0
+        # The moment that a kernel between two cells is still in, on a clock that stands
+        # still between cells, and how far that clock is behind the real one.
+        self._moment = self._behind = 0.0
         self._running: Cell | None = None
         self._waiting: Waiting = deque()
         self._settling: dict[str, asyncio.Task] = {}
@@ -176,6 +179,8 @@ class Proxy:
         self._died = False
         # What the user has yet to be told, one text of each kind.
         self._warnings: dict[str, str] = {}
+        # What the pool held before the points inside the last long cell.
+        self._before_mids: float | None = None
         # The least the pool has held since this kernel last gave up its points.
         self._floor = math.inf
 
@@ -248,6 +253,10 @@ class Proxy:
                 # Never held behind a cell, which may be waiting for just this message.
                 self._tasks.create_task(self._forward("shell", frames))
 
+    def _now(self) -> float:
+        runs = self._running and self._running.due and not self._running.over
+        return time.time() - self._behind if runs else self._moment
+
     async def _work(self) -> None:
         self._moment = time.time()
         await self._take_point("cell")
@@ -266,7 +275,8 @@ class Proxy:
             await self._make_room()
             # The kernel says so too, but an undo may come before that.
             self._last_cell = self._done_cell + 1
-            self._began[self._branch, self._last_cell] = time.time()
+            self._behind = time.time() - self._moment
+            self._began[self._branch, self._last_cell] = self._moment
             cell.every = self.mid_cell_every
             cell.due = asyncio.get_running_loop().time() + cell.every
             if cell.stopped and not cell.over:
@@ -294,9 +304,10 @@ class Proxy:
             await self._finish(request, failed | error)
         await self._skip(cell.skipped)
         if cell.numbered and not cell.cut_off:
-            self._done_cell, self._moment = self._last_cell, time.time()
+            self._done_cell = self._last_cell
             if self._waiting and _is_cell(self._waiting[0][0]):
-                await self._drop_mid_points()
+                if await self._mids_hold_much():
+                    await self._give_up_mid_points()
             await self._take_point("cell")
 
     async def _hear_news(self) -> None:
@@ -430,6 +441,7 @@ class Proxy:
         except VmError as error:
             self._warn("inside", self._last_cell, error)
             return
+        self._before_mids = cell.pool_before
         await self._take_point("mid")
 
     async def _drop_mid_points(self, layers: int = 1) -> bool:
@@ -445,6 +457,28 @@ class Proxy:
                 return False
         await self._remove_points(self._tree.drop(self._branch, "mid"))
         return True
+
+    async def _give_up_mid_points(self) -> bool:
+        if not await self._drop_mid_points():
+            return False
+        self._warnings["gave up inside"] = (
+            f"unrun cannot go back into cell {self._done_cell} any more: the snapshots "
+            "in there took too much of the server's room\n"
+        )
+        return True
+
+    async def _mids_hold_much(self) -> bool:
+        """Whether those of the cell that ended just now do. Those of an earlier one have
+        a point on top that holds the same, so to drop them would free nothing."""
+        mids = [p for p in self._tree.points(self._branch) if p.kind == "mid"]
+        if not mids or mids[-1].cell != self._done_cell or self._before_mids is None:
+            return False
+        try:
+            used = await self._vm(self._machines.pool_used)
+        except VmError as error:
+            log.warning("could not tell how much the points hold: %s", error)
+            return False
+        return used - self._before_mids > KEEP_SHARE
 
     async def _all_stored(self, seconds: float) -> bool:
         if not self._settling:
@@ -465,19 +499,18 @@ class Proxy:
             self._settling[point] = self._tasks.create_task(self._settle(point))
 
     async def _make_room(self) -> bool:
-        """Drops the points inside the last cell, and the others too when all hold too
-        much. The point after it is taken again, because their room stays in use for as
-        long as an older one is on top. Returns whether it was."""
-        kinds = {point.kind for point in self._tree.points(self._branch)}
+        """Drops the points inside the last cell when they hold much, and the others too
+        when all hold too much. The point after it is taken again, because their room
+        stays in use for as long as an older one is on top. Returns whether it was."""
         full = await self._hold_too_much()
-        if not (full or "mid" in kinds) or not await self._answers():
+        if not (full or await self._mids_hold_much()) or not await self._answers():
             return False
         if full:
             if not await self._all_stored(MERGE_LIMIT):
                 return False
             if not await self._give_up_points():
                 return False
-        elif not await self._drop_mid_points():
+        elif not await self._give_up_mid_points():
             return False
         points, warnings = self._tree.points(self._branch), dict(self._warnings)
         if points and points[-1].cell == self._done_cell:
@@ -569,7 +602,7 @@ class Proxy:
             name = f"{self._name}-{self._branch}-c{cell}"
         made = await self._make(self._machines.capture, self._machine, name)
         # Only now, so that a point inside a cell is never newer than it says.
-        at = at or time.time()
+        at = at or self._now()
         point = Point(made, self._branch, kind, cell, at)
         self._tree.add(point)
         self._settling[made] = self._tasks.create_task(self._settle(made, point))
@@ -633,8 +666,7 @@ class Proxy:
     def _point_of_age(self, age: float) -> tuple[Point, str]:
         """The newest point at least that old. Time between cells does not count, for
         nothing changes in it."""
-        running = self._running and self._running.numbered and not self._running.over
-        now = time.time() if running else self._moment
+        now = self._now()
         point = self._tree.older_than(self._branch, age, now)
         if not point:
             raise ValueError(f"no point that is {age:g} s old")
@@ -1021,6 +1053,7 @@ class Proxy:
             loop.call_later(LAST_WORD, self._close_cell, cell)
 
     def _close_cell(self, cell: Cell) -> None:
+        self._moment = self._now()
         cell.over = True
         self._news.set()
 
@@ -1044,7 +1077,8 @@ class Proxy:
                 died, self._died = died or time.time(), True
                 if (cell := self._running) and not cell.over:
                     self._fails(cell)
-                    self._moment = died
+                    # It may have been dead before the cell.
+                    self._moment = max(self._moment, died - self._behind)
                     evalue = "the kernel died. %unrun goes back to before this cell"
                     points = self._tree.points(self._branch)
                     if any(point.kind == "mid" for point in points):

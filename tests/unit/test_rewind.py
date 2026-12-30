@@ -64,6 +64,14 @@ def went_back_to(fake):
     return [args[0] for name, *args in fake.calls if name == "start_from"]
 
 
+def hold_much(client, fake, tree):
+    """A cell whose points take more than an eighth of the room."""
+    cell = start(client, "import time; time.sleep(1)")
+    eventually(lambda: inside(tree))
+    fake.used = 0.2
+    return cell
+
+
 def test_points_are_taken_inside_a_long_cell(client, fake):
     run(client, "import time; time.sleep(1.5)")
     assert captures(fake)[:4] == ["k-main-c0", *["k-main-c1-mid"] * 3]
@@ -164,21 +172,54 @@ def test_unrun_after_going_back_inside_a_cell_takes_all_of_it_back(client, tree)
     assert run(client, "%unrun") == "back to before cell 2"
 
 
-def test_the_next_cell_gives_their_room_back(client, fake, tree):
+def test_looking_at_the_result_leaves_them(client, fake, tree):
     run(client, "import time; time.sleep(1)")
+    middle = inside(tree)[-1]
+    for _ in range(3):
+        time.sleep(0.5)
+        run(client, "1 + 1")
+    assert "inside cell 1" in run(client, "%unrun 0.3s")
+    assert went_back_to(fake)[0] in [p.id for p in (middle, *inside(tree))]
+
+
+def test_only_the_last_long_cell_keeps_them(client, tree):
+    for _ in range(2):
+        run(client, "import time; time.sleep(0.7)")
+        run(client, "1 + 1")
+    assert {point.cell for point in inside(tree)} == {3}
+
+
+def test_unrun_does_not_take_a_whole_cell_for_a_few_seconds(client, proxy, fake):
+    """As it did when nothing was left of a cell but the point before it."""
+    proxy.mid_cell_every = 100
+    now, shift = time.time, []
+    proxy_module.time.time = lambda: now() + sum(shift)
+    try:
+        cell = start(client, "import time; time.sleep(1)")
+        time.sleep(0.5)
+        shift.append(40)
+        reply_for(client, cell)
+        assert "%unrun 1 goes back to before it" in run(client, "%unrun 10s")
+    finally:
+        proxy_module.time.time = now
+    assert went_back_to(fake) == []
+
+
+def test_the_next_cell_gives_much_room_back(client, fake, tree):
+    reply_for(client, hold_much(client, fake, tree))
     eventually(lambda: tree.points("main")[-1].kind == "cell")
     old = tree.points("main")[1:]
     time.sleep(0.5)
-    run(client, "b = 2")
+    assert "cannot go back into cell 1 any more" in run(client, "b = 2")
     assert {p.id for p in old} <= set(removed(fake))
     after = tree.points("main")[1]
     assert (after.kind, after.cell, after.at) == ("cell", 1, old[-1].at)
     assert run(client, "%tree") == "main: start, cell 1, cell 2"
 
 
-def test_cells_sent_at_once_need_no_second_point(client, fake):
-    start(client, "import time; time.sleep(1)")
-    run(client, "b = 2")
+def test_cells_sent_at_once_need_no_second_point(client, fake, tree):
+    hold_much(client, fake, tree)
+    assert "cannot go back into cell 1 any more" in run(client, "b = 2")
     assert run(client, "%tree") == "main: start, cell 1, cell 2"
     assert captures(fake).count("k-main-c1") == 1
 
@@ -197,9 +238,11 @@ def test_silent_code_after_the_cell_leaves_them(client):
     assert "inside cell 1" in run(client, "%unrun 0.3s")
 
 
-def test_a_point_is_not_removed_before_it_is_stored(client, fake):
+def test_a_point_is_not_removed_before_it_is_stored(client, fake, tree):
     fake.settle_delay = 0.7
     start(client, "import time; time.sleep(1.2)")
+    eventually(lambda: inside(tree))
+    fake.used = 0.2
     run(client, "b = 2")
     eventually(lambda: removed(fake))
     calls = [call for call in fake.calls if call[0] in ("settled", "remove_point")]
@@ -270,13 +313,13 @@ def test_a_cell_that_began_with_room_enough_gets_its_points(client, fake, tree):
     assert reply_for(client, cell)["status"] == "ok"
 
 
-def test_a_point_is_no_newer_than_its_time_says(client, fake, tree, monkeypatch):
+def test_a_point_is_no_newer_than_its_time_says(client, proxy, fake, tree, monkeypatch):
     ends, capture = [], fake.capture
 
     def slow(*args):
         time.sleep(0.3)
         point = capture(*args)
-        ends.append(time.time())
+        ends.append(proxy._now())
         return point
 
     monkeypatch.setattr(fake, "capture", slow)
@@ -325,16 +368,18 @@ def test_unrun_sent_before_the_cell_failed_runs(client, fake, tree):
     assert replies == ["ok", "ok", "ok"]
 
 
-def test_a_point_that_makes_room_is_taken_twice_if_need_be(client, fake):
-    run(client, "import time; time.sleep(1)")
+def test_a_point_that_makes_room_is_taken_twice_if_need_be(client, fake, tree):
+    reply_for(client, hold_much(client, fake, tree))
     run(client, "%tree")
     fake.fail_next.add("capture")
-    assert run(client, "a = 1") == ""
+    assert "missed" not in run(client, "a = 1")
     assert run(client, "%unrun") == "back to before cell 2"
 
 
-def test_a_cell_says_that_the_point_before_it_is_missing(client, fake, monkeypatch):
-    run(client, "import time; time.sleep(1)")
+def test_a_cell_says_that_the_point_before_it_is_missing(
+    client, fake, tree, monkeypatch
+):
+    reply_for(client, hold_much(client, fake, tree))
     run(client, "%tree")
     capture, lost = fake.capture, []
 
@@ -357,9 +402,9 @@ def test_a_kernel_without_any_point_after_a_cell_goes_on(client, fake, tree):
     assert run(client, "1 + 1") == "2"
 
 
-def test_the_next_cell_does_not_wait_for_slow_storage(client, fake):
+def test_the_next_cell_does_not_wait_for_slow_storage(client, fake, tree):
     fake.settle_delay = 6
-    run(client, "import time; time.sleep(1)")
+    reply_for(client, hold_much(client, fake, tree))
     asked = time.monotonic()
     assert run(client, "1 + 1") == "2"
     assert time.monotonic() - asked < 4

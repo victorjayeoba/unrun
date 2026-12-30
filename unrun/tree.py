@@ -42,10 +42,13 @@ class Tree:
         gone = []
         for branch in {p.branch: None for p in self._points}:
             points = self.points(branch)
-            latest = max(p.cell for p in points)
+            cells = [p for p in points if p.kind == "cell"]
             mids = [p for p in points if p.kind == "mid"]
+            latest = max((p.cell for p in mids), default=0)
             kept = _thin([p for p in mids if p.cell == latest], now)
-            gone += [p for p in points if p.kind == "cell"][:-CELL_POINTS_KEPT]
+            if sum(p.cell >= latest for p in cells) >= CELL_POINTS_KEPT:
+                kept = []
+            gone += cells[:-CELL_POINTS_KEPT]
             # The newest is all there is of a branch that was left.
             gone += [p for p in mids if p not in kept and p is not points[-1]]
         origins = self._origins()

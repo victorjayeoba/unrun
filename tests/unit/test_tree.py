@@ -73,6 +73,16 @@ def test_mid_points_of_older_cells_go(tree):
     assert ids(tree.to_remove(now=4.0)) == ["m1"]
 
 
+def test_mid_points_stay_for_as_long_as_the_cell_can_be_undone(tree):
+    tree.add(Point("before", "main", "cell", 0, 0.0))
+    tree.add(Point("m1", "main", "mid", 1, 1.0))
+    for cell in range(1, 20):
+        tree.add(Point(f"p{cell}", "main", "cell", cell, 1.0 + cell))
+        assert "m1" not in ids(tree.to_remove(now=1.0 + cell))
+    tree.add(Point("p20", "main", "cell", 20, 21.0))
+    assert "m1" in ids(tree.to_remove(now=21.0))
+
+
 def test_drop_mids_leaves_the_others_and_what_a_branch_started_from(tree):
     add_cells(tree, 2)
     for i in (1, 2, 3):

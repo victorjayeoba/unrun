@@ -14,13 +14,12 @@ from jupyter_client.connect import write_connection_file
 from unrun.vm import OPTIONS, PORTS, VmError
 
 
-KERNEL = "from unrun.guest import main; main()"
-
-
 class FakeMachines:
     """Real kernels on this computer in place of machines. What `start_from` starts
     is a fresh kernel, so restored memory is only tested on virtax. A machine is a file
     in the folder, so that several processes can share them."""
+
+    kernel = "from unrun.guest import main; main()"
 
     def __init__(self, folder):
         self.calls = []
@@ -94,6 +93,9 @@ class FakeMachines:
             time.sleep(0.2)
         return machine
 
+    def let_out(self, machine):
+        self._called("let_out", machine)
+
     def pool_used(self):
         self._called("pool_used")
         return self.used
@@ -149,7 +151,7 @@ class FakeMachines:
         write_connection_file(file, key=self._key.encode(), **ports)
         environment = {k: v for k, v in os.environ.items() if k != "JPY_PARENT_PID"}
         process = subprocess.Popen(
-            [sys.executable, "-c", KERNEL, "-f", file, *OPTIONS.split()],
+            [sys.executable, "-c", self.kernel, "-f", file, *OPTIONS.split()],
             env=environment,
             start_new_session=True,  # a machine outlives the process that made it
             stdout=subprocess.DEVNULL,

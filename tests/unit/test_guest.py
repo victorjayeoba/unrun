@@ -24,6 +24,15 @@ def grow(weight):
     return weight * 1.5
 train()
 """
+# As a loss does: high at first, then low, and high again when the training breaks.
+FALLS_AND_GROWS = """
+loss = 51.2
+for step in range(30):
+    if step < 10:
+        loss = loss / 2
+    else:
+        loss = loss * 2
+"""
 TWO_WAYS = """
 loss = 1.0
 for step in range(100):
@@ -58,12 +67,12 @@ def ask(client, do, **content):
             return reply["content"]
 
 
-def until(client, state):
+def until(client, *states):
     said = {}
 
     def is_there():
         said.update(ask(client, "look"))
-        return said["state"] == state
+        return said["state"] in states
 
     eventually(is_there)
     return said
@@ -103,7 +112,8 @@ def test_a_cell_stands_still_before_its_first_line(kernel):
     client = kernel()
     assert ask(client, "watch", condition="loss > 10")["state"] == "armed"
     start(client, GROWS)
-    assert until(client, "held")["true"] is False
+    # There is no loss yet.
+    assert until(client, "held")["true"] is None
     time.sleep(0.2)
     assert ask(client, "look")["state"] == "held"
 
@@ -115,9 +125,9 @@ def found_and_stopped(kernel, condition, code):
         ask(client, "watch", condition=condition)
         client.cell = start(client, code)
         until(client, "held")
-    ask(first, "go")
-    found = until(first, "found")
-    ask(second, "go", stop_at=found["lines"] - 1)
+    ask(first, "go", at=0)
+    found = until(first, "over")["found"]
+    ask(second, "go", at=0, stop_at=found["lines"] - 1)
     stopped = until(second, "stopped")
     assert reply_for(second, second.cell)["ename"] == "Stopped"
     return found, stopped, second
@@ -130,6 +140,29 @@ def test_it_stops_on_the_line_before(kernel):
     assert stopped["values"] == {"loss": "7.594"} and stopped["true"] is False
     assert stopped["trail"] == found["trail"]
     assert run(client, "loss, old, step") == "(7.59375, 7.59375, 5)"
+
+
+def test_the_last_time_it_became_true_counts(kernel):
+    found, stopped, client = found_and_stopped(kernel, "loss > 10", FALLS_AND_GROWS)
+    assert found["values"] == {"loss": "12.8"}
+    assert stopped["values"] == {"loss": "6.4"}
+    assert run(client, "step") == "17"
+
+
+def test_it_stands_still_each_time_it_became_true_when_asked_to(kernel):
+    client = kernel()
+    ask(client, "watch", condition="n % 3 == 0")
+    start(client, "for n in range(1, 8):\n    a = n\nn = 10")
+    until(client, "held")
+    ask(client, "go", at=0, hold=True)
+    found = []
+    while (said := until(client, "found", "over"))["state"] == "found":
+        found.append(said["found"])
+        # Asked again because the answer was late, it does not go on twice.
+        for _ in range(2):
+            ask(client, "go", at=found[-1]["lines"], hold=True)
+    assert [at["values"] for at in found] == [{"n": "3"}, {"n": "6"}]
+    assert said["found"] == found[-1] and said["true"] is False
 
 
 def test_it_sees_what_a_function_calls_its_own(kernel):
@@ -146,8 +179,8 @@ def test_another_way_through_the_code_leaves_another_trail(kernel):
         ask(client, "watch", condition="loss > 10")
         start(client, TWO_WAYS.replace("WAY", way))
         until(client, "held")
-        ask(client, "go")
-        trails.append(until(client, "found")["trail"])
+        ask(client, "go", at=0)
+        trails.append(until(client, "over")["found"]["trail"])
     assert trails[0] != trails[1]
 
 
@@ -157,8 +190,50 @@ def test_a_program_that_already_runs_is_held_too(kernel):
     time.sleep(0.3)
     ask(client, "watch", condition="n > 500")
     assert until(client, "held")["true"] is False
-    ask(client, "go")
-    assert until(client, "found")["values"] == {"n": "501"}
+    ask(client, "go", at=0)
+    eventually(lambda: ask(client, "look")["found"])
+    said = ask(client, "look")
+    assert said["found"]["values"] == {"n": "501"}
+    assert said["state"] == "running" and said["true"] is True
+
+
+def test_it_says_how_long_the_program_ran_without_the_watching(kernel):
+    client = kernel()
+    ask(client, "watch", condition="n < 0")
+    start(
+        client,
+        "import time\nfor n in range(10): time.sleep(0.1)\nfor n in range(10**6): pass",
+    )
+    until(client, "held")
+    time.sleep(0.5)
+    ask(client, "go", at=0)
+    # What it stood still does not count, nor does most of what the million lines cost.
+    assert 1 <= until(client, "over")["ran"] < 2.5
+
+
+def test_asking_twice_changes_nothing(kernel):
+    client = kernel()
+    for _ in range(2):
+        assert ask(client, "watch", condition="loss > 10")["state"] == "armed"
+    start(client, GROWS)
+    until(client, "held")
+    for _ in range(2):
+        ask(client, "go", at=0)
+    assert until(client, "over")["found"]["values"] == {"loss": "11.39"}
+
+
+def test_where_it_is_held_the_functions_around_count_too(kernel):
+    client = kernel()
+    start(
+        client,
+        "import time\n"
+        "def inner():\n    while True:\n        time.sleep(0.001)\n"
+        "def outer():\n    mine = 5\n    inner()\n"
+        "outer()",
+    )
+    time.sleep(0.3)
+    ask(client, "watch", condition="mine == 5")
+    assert until(client, "held")["true"] is True
 
 
 def test_a_cell_that_ends_without_it_is_over(kernel):
@@ -166,8 +241,9 @@ def test_a_cell_that_ends_without_it_is_over(kernel):
     ask(client, "watch", condition="los > 10")
     cell = start(client, GROWS)
     until(client, "held")
-    ask(client, "go")
+    ask(client, "go", at=0)
     said = until(client, "over")
+    assert said["found"] is None
     assert said["error"] == "NameError: name 'los' is not defined"
     assert reply_for(client, cell)["status"] == "ok"
     assert run(client, "seen") == "999"

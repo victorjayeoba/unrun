@@ -5,6 +5,7 @@ import asyncio
 import linecache
 import sys
 import threading
+import time
 
 import psutil
 from ipykernel.kernelapp import IPKernelApp
@@ -28,66 +29,141 @@ class Watch:
     finds after so many lines, another reaches after as many."""
 
     def __init__(self, condition: str):
+        self.condition = condition
+        self.state = "armed"
         self._judge = Judge(condition)
+        # As it was judged last.
+        self._true: bool | None = None
         self._main = threading.main_thread().ident
         self._go = threading.Event()
         self._stop_at: int | None = None
+        self._hold = False
+        # The last line in each function, of all, and outside of functions.
         self._last_lines: dict = {}
+        self._previous = self._last_of_cell = ("", 0)
         self._lines = self._trail = 0
-        self.said = {"state": "armed"}
+        # When it was let go, how much of the time since then the watching took, and how
+        # long it ran in all.
+        self._since = self._watching = 0.0
+        self._took: float | None = None
+        # Where it became true the last time.
+        self._found: dict | None = None
+        self._values: dict = {}
         sys.monitoring.use_tool_id(TOOL, "unrun")
         sys.monitoring.register_callback(TOOL, LINE, self._line)
         sys.monitoring.set_events(TOOL, LINE)
 
-    def go(self, stop_at: int | None) -> None:
-        self._stop_at = stop_at
-        self.said = {"state": "running"}
+    def go(self, at: int, stop_at: int | None = None, hold: bool = False) -> None:
+        """From where it is held after so many lines, to where another copy stops, or
+        until the cell is over. With `hold` it is held each time it became true."""
+        if self.state not in ("held", "found") or at != self._lines:
+            return
+        self._stop_at, self._hold = stop_at, hold
+        self._since = self._since or time.perf_counter()
+        self.state = "running"
         self._go.set()
 
-    def end(self) -> None:
-        if self.said["state"] in ("armed", "held", "running"):
-            self._leave("over", error=self._judge.error)
+    def end(self, names: dict) -> None:
+        """The cell is over, and there was no line after its last one to judge."""
+        if self.state in ("stopped", "over"):
+            return
+        sys.monitoring.set_events(TOOL, 0)
+        self._lines += 1
+        self._see(names, names, self._last_of_cell)
+        self._leave("over")
 
-    def _leave(self, state: str, **more) -> None:
+    def look(self) -> dict:
+        return {
+            "state": self.state,
+            "error": self._judge.error,
+            "true": self._true,
+            "trail": self._trail,
+            "ran": self._ran(),
+            "found": self._found,
+            "values": self._values,
+        }
+
+    def _ran(self) -> float:
+        if self._took is not None or not self._since:
+            return self._took or 0.0
+        return time.perf_counter() - self._since - self._watching
+
+    def _leave(self, state: str) -> None:
         sys.monitoring.set_events(TOOL, 0)
         sys.monitoring.free_tool_id(TOOL)
-        self.said = {"state": state, "lines": self._lines, "trail": self._trail} | more
+        self._took = self._ran()
+        self.state = state
+
+    def _wait(self, state: str) -> None:
+        self._go.clear()
+        self.state = state
+        self._go.wait()
+
+    def _see(self, names: dict, own: dict, last: tuple[str, int]) -> bool:
+        """Whether it became true, which the line before this one did."""
+        true = self._judge.of(names, own)
+        became = bool(true) and not self._true
+        if true is not None:
+            self._true = true
+        if became:
+            self._found = {
+                "lines": self._lines,
+                "trail": self._trail,
+                "line": last[1],
+                "source": linecache.getline(*last).strip(),
+                "values": self._judge.values(names | own),
+            }
+        return became
 
     def _line(self, code, number: int):
         if code.co_filename.startswith(LIBRARIES):
             return DISABLE
         if threading.get_ident() != self._main:
             return None
-        frame = sys._getframe(1)
-        if self.said["state"] == "armed":
-            self.said = {"state": "held", "true": self._judge(frame)}
-            self._go.wait()
+        began, frame = time.perf_counter(), sys._getframe(1)
+        names, own, place = frame.f_globals, frame.f_locals, (code.co_filename, number)
+        if self.state == "armed":
+            self._true = self._judge.around(frame)
+            self._previous = self._last_of_cell = place
+            self._wait("held")
+            began = time.perf_counter()
         else:
             self._lines += 1
-            if self._stop_at is None and self._judge(frame):
-                line = self._last_lines.get(code, number)
-                source = linecache.getline(code.co_filename, line).strip()
-                values = self._judge.values(frame)
-                self._leave("found", line=line, source=source, values=values)
-                # Nobody needs this copy any more.
-                threading.Event().wait()
-            self._last_lines[code] = number
+            # Not the code object, for each statement of a cell has one of its own.
+            function = code.co_filename, code.co_qualname
+            if self._stop_at is None:
+                last = self._last_lines.get(function, self._previous)
+                if self._see(names, own, last) and self._hold:
+                    self._wait("found")
+            self._previous = self._last_lines[function] = place
+            if code.co_name == "<module>":
+                self._last_of_cell = place
             self._trail = (self._trail * 31 + number) % 2**32
         if self._lines == self._stop_at:
-            true, values = self._judge(frame), self._judge.values(frame)
-            self._leave("stopped", true=true, values=values)
+            self._true = self._judge.of(names, own)
+            self._values = self._judge.values(names | own)
+            self._leave("stopped")
             raise Stopped
+        self._watching += time.perf_counter() - began
         return None
 
 
 class Judge:
+    """Whether a condition is true, or None where it cannot be judged."""
+
     def __init__(self, condition: str):
         self._code = compile(condition, "<condition>", "eval")
         # Why it could not be judged, until it could be for the first time.
         self.error: str | None = ""
 
-    def __call__(self, frame) -> bool:
-        return bool(self.of(frame.f_globals, frame.f_locals))
+    def around(self, frame) -> bool | None:
+        """In the innermost of the user's functions that has the names."""
+        while frame:
+            if not frame.f_code.co_filename.startswith(LIBRARIES):
+                if (true := self.of(frame.f_globals, frame.f_locals)) is not None:
+                    return true
+            frame = frame.f_back
+        return None
 
     def of(self, names: dict, own: dict) -> bool | None:
         try:
@@ -99,9 +175,8 @@ class Judge:
         self.error = None
         return true
 
-    def values(self, frame) -> dict[str, str]:
-        scope = {**frame.f_globals, **frame.f_locals}
-        found = {name: scope[name] for name in self._code.co_names if name in scope}
+    def values(self, names: dict) -> dict[str, str]:
+        found = {name: names[name] for name in self._code.co_names if name in names}
         return {name: _short(value) for name, value in found.items() if _is_data(value)}
 
 
@@ -125,7 +200,7 @@ class Guest:
     def _end(self, result) -> None:
         self._left_work = self._is_at_work()
         if self._watch:
-            self._watch.end()
+            self._watch.end(self._kernel.shell.user_ns)
 
     async def _answer(self, stream, ident, parent) -> None:
         match parent["content"]:
@@ -134,13 +209,15 @@ class Guest:
             case {"do": "judge", "condition": condition}:
                 said = {"true": self._judge_now(Judge(condition))}
             case {"do": "watch", "condition": condition}:
-                self._watch = Watch(condition)
-                said = self._watch.said
+                # What gets no answer in time is asked again, so it may come twice.
+                if not self._watch or self._watch.condition != condition:
+                    self._watch = Watch(condition)
+                said = self._watch.look()
             case {"do": "go", **how}:
-                self._watch.go(how.get("stop_at"))
-                said = self._watch.said
+                self._watch.go(**how)
+                said = self._watch.look()
             case {"do": "look"}:
-                said = self._watch.said
+                said = self._watch.look()
         self._kernel.session.send(stream, "unrun_reply", said, parent, ident)
 
     def _is_at_work(self) -> bool:
@@ -160,14 +237,9 @@ class Guest:
         )
 
     def _judge_now(self, judge: Judge) -> bool | None:
-        """Where the program is just now: in the innermost function that has the names."""
         frame = sys._current_frames().get(threading.main_thread().ident)
-        while frame:
-            if not frame.f_code.co_filename.startswith(LIBRARIES):
-                true = judge.of(frame.f_globals, frame.f_locals)
-                if true is not None:
-                    return true
-            frame = frame.f_back
+        if (true := judge.around(frame)) is not None:
+            return true
         names = self._kernel.shell.user_ns
         return judge.of(names, names)
 
@@ -183,6 +255,7 @@ def _is_data(value) -> bool:
 
 def _short(value) -> str:
     text = f"{value:.4g}" if isinstance(value, float) else str(value)
+    text = " ".join(text.split())
     return text if len(text) <= 60 else f"{text[:57]}..."
 
 

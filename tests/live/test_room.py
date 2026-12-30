@@ -43,7 +43,9 @@ def test_points_inside_a_cell_stay_within_their_share(client, machines):
         time.sleep(2)
     print("pool, as a share of memory:", " ".join(f"{share:.2f}" for share in held))
     # A merge can take longer than there is between two of these.
-    falls = [peak - share for peak, share in zip(accumulate(held, max), held)]
+    falls = [
+        peak - share for peak, share in zip(accumulate(held, max), held, strict=True)
+    ]
     assert max(falls) > 0.1
     assert max(held) - held[0] < 0.6
     assert "inside cell 1" in run(client, "%unrun 1s")
@@ -55,7 +57,7 @@ def test_points_after_cells_stay_within_their_share(client, machines):
     """Each cell rewrites 700 MiB, so twenty points would hold 14 GiB of the 16."""
     run(client, HOLD)
     held, said = [], []
-    for n in range(1, 21):
+    for _ in range(20):
         said.append(run(client, "data += 1", timeout=60))
         held.append(machines.pool_used())
     print("pool, as a share of memory:", " ".join(f"{share:.2f}" for share in held))

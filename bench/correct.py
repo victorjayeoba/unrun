@@ -13,11 +13,10 @@ from pathlib import Path
 
 import nbformat
 import requests
+from helpers import free_port, run, start
 from jupyter_client import BlockingKernelClient, KernelManager
 from jupyter_core.paths import jupyter_runtime_dir
 from run import RESULTS, host
-
-from helpers import free_port, run, start
 
 SLEEP, DIE = "v = 2; import time; time.sleep(300)", "import os; os.kill(os.getpid(), 9)"
 THREAD = """

@@ -41,9 +41,9 @@ def test_jupyters_own_client_takes_the_proxy_for_a_kernel(client):
 
 
 def test_the_log_does_not_show_the_key(fake, caplog):
-    with caplog.at_level("DEBUG", logger="unrun"):
-        with proxy_module._clocked(fake.create_kernel, ("the-name", "the-key")):
-            pass
+    call = proxy_module._clocked(fake.create_kernel, ("the-name", "the-key"))
+    with caplog.at_level("DEBUG", logger="unrun"), call:
+        pass
     assert "the-name" in caplog.text and "the-key" not in caplog.text
 
 

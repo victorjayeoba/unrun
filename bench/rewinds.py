@@ -10,9 +10,8 @@ import time
 from pathlib import Path
 
 import work
-from run import RESULTS, host, notebook, seconds, taken_back
-
 from helpers import reply_for, run, start
+from run import RESULTS, host, notebook, seconds, taken_back
 
 BEGIN = """
 work = Work({seed}, "work.bin")

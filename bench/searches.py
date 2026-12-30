@@ -6,10 +6,9 @@ import random
 import re
 import sys
 
+from helpers import reply_for, run, start
 from rewinds import wait_for_output
 from run import RESULTS, host, notebook, seconds
-
-from helpers import reply_for, run, start
 
 SET_UP = """
 import json, os, time

@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = ["jupyter_client==8.*", "virtax==0.1.27"]
 
 [dependency-groups]
-dev = ["ipykernel", "numpy", "pytest", "pytest-xdist"]
+dev = ["ipykernel", "numpy", "pytest", "pytest-xdist", "ruff==0.17.8"]
 lab = ["jupyterlab", "playwright"]
 
 [project.entry-points."jupyter_client.kernel_provisioners"]
@@ -24,3 +24,8 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 pythonpath = ["tests", "bench"]
 testpaths = ["tests/unit"]
+
+[tool.ruff.lint]
+select = ["B", "E4", "E7", "E9", "F", "I", "SIM", "UP"]
+ignore = ["SIM102"]
+exclude = ["spikes/*"]

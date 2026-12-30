@@ -24,6 +24,7 @@ jobs:
           # A training in one test should leave processors for the others.
           OPENBLAS_NUM_THREADS: 1
       - run: python3 bench/table.py --check
+      - run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
 
   page:
     runs-on: ubuntu-26.04

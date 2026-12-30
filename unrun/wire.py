@@ -3,7 +3,7 @@ import hmac
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 DELIM = b"<IDS|MSG>"
 
@@ -52,7 +52,7 @@ def reply(to: Msg, msg_type: str, content: dict) -> Msg:
         **to.header,
         "msg_id": uuid.uuid4().hex,
         "msg_type": msg_type,
-        "date": datetime.now(timezone.utc).isoformat(),
+        "date": datetime.now(UTC).isoformat(),
     }
     return Msg(to.idents, header, to.header, {}, content)
 

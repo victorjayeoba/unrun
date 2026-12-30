@@ -30,10 +30,7 @@ def test_an_idle_kernel_sleeps_until_the_next_cell(client, fake):
 
 def test_any_question_wakes_it(client, fake):
     run(client, "apple = 1")
-    for ask, channel in (
-        (lambda: client.complete("appl"), "shell"),
-        (lambda: client.kernel_info(), "shell"),
-    ):
+    for ask in (lambda: client.complete("appl"), client.kernel_info):
         eventually(lambda: asleep(fake))
         assert reply_for(client, ask())["status"] == "ok"
     eventually(lambda: asleep(fake))

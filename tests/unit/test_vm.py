@@ -188,7 +188,7 @@ def test_a_snapshot_that_does_not_come_goes_even_when_virtax_does_not_say_why():
 
 def test_a_kernel_does_not_count_as_dead_while_its_snapshot_is_waited_for():
     dead_after = inspect.signature(Proxy).parameters["dead_after"].default
-    assert vm.SNAPSHOT_LIMIT + 4 <= dead_after
+    assert dead_after >= vm.SNAPSHOT_LIMIT + 4
 
 
 def test_what_virtax_says_can_make_no_sense():

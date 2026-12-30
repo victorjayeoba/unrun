@@ -29,8 +29,8 @@ class Watch:
     finds after so many lines, another reaches after as many."""
 
     def __init__(self, condition: str):
-        self.condition = condition
         self.state = "armed"
+        self.condition = condition
         self._judge = Judge(condition)
         # As it was judged last, and as it was last in each function, for which the same
         # name may be another variable.
@@ -202,6 +202,8 @@ class Guest:
         # Whether the last cell left something running, which may have ended since.
         self._left_work = False
         self._watch: Watch | None = None
+        self._watched_by = ""
+        self._in_cell = False
         kernel.control_handlers["unrun_request"] = self._answer
         kernel.shell.events.register("pre_run_cell", self._begin)
         kernel.shell.events.register("post_run_cell", self._end)
@@ -209,9 +211,11 @@ class Guest:
     def _begin(self, info) -> None:
         self._loop = asyncio.get_running_loop()
         self._own_threads = self._own_threads or set(threading.enumerate())
+        self._in_cell = True
 
     def _end(self, result) -> None:
         self._left_work = self._is_at_work()
+        self._in_cell = False
         if self._watch:
             self._watch.end(self._kernel.shell.user_ns)
 
@@ -221,10 +225,14 @@ class Guest:
                 said = {"at_work": self._left_work or self._is_at_work()}
             case {"do": "judge", "condition": condition}:
                 said = {"true": self._judge_now(Judge(condition))}
-            case {"do": "watch", "condition": condition}:
-                # What gets no answer in time is asked again, so it may come twice.
-                if not self._watch or self._watch.condition != condition:
+            case {"do": "watch", "condition": condition, **more}:
+                # What gets no answer in time is asked again, so it may come twice. One
+                # from somebody else is new: this kernel may be what a search left.
+                if self._watched_by != parent["header"]["session"]:
                     self._watch = Watch(condition)
+                    self._watched_by = parent["header"]["session"]
+                    if more.get("inside") and not self._in_cell:
+                        self._watch.end(self._kernel.shell.user_ns)
                 said = self._watch.look()
             case {"do": "go", **how}:
                 self._watch.go(**how)

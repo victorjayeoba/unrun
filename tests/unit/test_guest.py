@@ -197,6 +197,22 @@ def test_what_a_function_did_to_its_argument_counts_once(kernel):
     assert run(client, "weights, step, seen") == "([8], 3, 2)"
 
 
+def test_the_same_condition_can_be_looked_for_again(kernel):
+    """The kernel that a search left behind still knows it."""
+    *_, client = found_and_stopped(kernel, "weight > 10", IN_A_FUNCTION)
+    client.session.session = "another copy"
+    assert ask(client, "watch", condition="weight > 10")["state"] == "armed"
+    start(client, "weight = 1")
+    until(client, "held")
+
+
+def test_a_cell_that_ended_before_it_was_watched_is_over(kernel):
+    client = kernel()
+    run(client, "loss = 20.0")
+    said = ask(client, "watch", condition="loss > 10", inside=True)
+    assert said["state"] == "over" and said["true"] is True
+
+
 def test_another_way_through_the_code_leaves_another_trail(kernel):
     trails = []
     for way in ("step", "-step"):

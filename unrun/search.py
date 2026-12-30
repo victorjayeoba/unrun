@@ -5,6 +5,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
+from math import inf
 
 import zmq
 import zmq.asyncio
@@ -43,6 +44,16 @@ class Stretch:
     frames: list[bytes] | None
     # Whether the kernel died at the end of it.
     died: bool = False
+
+
+@dataclass
+class Start:
+    """How true it was when a copy was held for the first time."""
+
+    true: bool | None
+    # Seconds that the copy may have run before that. From the middle of a cell it runs
+    # at once, and may be over before anybody watches it.
+    unseen: float = 0.0
 
 
 @dataclass
@@ -122,10 +133,10 @@ class Search:
         self._condition = condition
         self._stretches = stretches
         self._error: str | None = ""
-        # Whether it was true at the end of each stretch: at the start of the one before
-        # it in this list, which the look through that one says.
-        self._true_after = [asyncio.Future() for _ in range(len(stretches) + 1)]
-        self._true_after[0].set_result(true_now)
+        # What comes after each stretch: the start of the one before it in this list,
+        # which the look through that one says.
+        self._next = [asyncio.Future() for _ in range(len(stretches) + 1)]
+        self._next[0].set_result(Start(true_now))
         self._looks: list[asyncio.Task] = []
         try:
             async with asyncio.timeout(SEARCH_LIMIT):
@@ -154,7 +165,7 @@ class Search:
     def _why_not(self) -> str:
         if self._error:
             return f"{self._condition} cannot be judged: {self._error}"
-        if self._true_after[-1].result():
+        if self._next[-1].result().true:
             return f"{self._condition} was true at the oldest snapshot already"
         return (
             f"{self._condition} never became true in what the snapshots reach back to"
@@ -168,21 +179,25 @@ class Search:
         except Died:
             return None
         finally:
-            if not self._true_after[n + 1].done():
-                self._true_after[n + 1].set_result(None)
+            if not self._next[n + 1].done():
+                unseen = 0.0 if self._stretches[n].frames else inf
+                self._next[n + 1].set_result(Start(None, unseen))
 
     async def _run_again(self, n: int) -> tuple[str, dict] | None:
-        stretch = self._stretches[n]
+        stretch, clock = self._stretches[n], asyncio.get_running_loop().time
+        began = clock()
         copy = await self._start_copy(stretch.point.id)
         try:
-            await copy.ask("watch", condition=self._condition)
+            inside = not stretch.frames
+            await copy.ask("watch", condition=self._condition, inside=inside)
             if stretch.frames:
                 await copy.run(stretch.frames)
             held = await copy.until("held", "over")
             if held["state"] == "over":
                 self._learn(held)
                 return None
-            self._true_after[n + 1].set_result(held["true"])
+            unseen = clock() - began if inside else 0.0
+            self._next[n + 1].set_result(Start(held["true"], unseen))
             # The copy stands still, so all that start from this point go the same way.
             point = await self._make_or_undo(
                 self._machines.remove_point,
@@ -192,7 +207,7 @@ class Search:
             )
             self._points.append(point)
             await self._call(self._machines.settle, point)
-            await copy.ask("go", at=0, hold=stretch.died)
+            await copy.ask("go", at=0, hold=self._may_die(n))
             found = await self._follow(n, copy, held["true"])
             return (point, found) if found else None
         finally:
@@ -201,12 +216,11 @@ class Search:
     async def _follow(
         self, n: int, copy: Copy, true_before: bool | None
     ) -> dict | None:
-        """To the end of the stretch. The last time it became true counts, and in the
-        end it has to be as true as it was then."""
-        stretch, after = self._stretches[n], self._true_after[n]
-        # One that died says so itself, unless it does not die again.
-        enough = stretch.seconds * 2 + 5 if stretch.died else stretch.seconds
-        found = None
+        """To the end of the stretch, and through what was not seen of the next one. The
+        last time it became true counts, and in the end it has to be as true as it was
+        then."""
+        may_die, seconds = self._may_die(n), self._stretches[n].seconds
+        found, fits, last = None, False, n
         while True:
             try:
                 said = await copy.ask("look")
@@ -217,23 +231,39 @@ class Search:
                     await copy.ask("go", at=found["lines"], hold=True)
                     continue
             except Died:
-                if stretch.died:
+                if may_die:
                     return found
                 raise
-            if after.done() and after.result() and not true_before:
+            after = self._next[last]
+            if after.done() and after.result().true and not true_before:
                 for older in self._looks[n + 1 :]:
                     if not older.cancelling():
                         older.cancel()
             over = said["state"] == "over"
+            # One that died says so itself, unless it does not die again.
+            enough = seconds * 2 + 5 if self._stretches[last].died else seconds
             if over or said["ran"] >= enough:
-                should = await after
-                if not should or said["true"]:
-                    if over and should is not None and should != bool(said["true"]):
-                        raise self._differs()
-                    return found
-                if over or said["ran"] > stretch.seconds * 5 + NO_NETWORK:
+                start = await after
+                if start.unseen == inf:
+                    last -= 1
+                    seconds += self._stretches[last].seconds
+                    continue
+                true = bool(said["true"])
+                if over and not start.unseen and start.true not in (None, true):
                     raise self._differs()
-            await asyncio.sleep(LOOK_AGAIN if stretch.died else LOOK_EVERY)
+                fits = fits or not start.true or true
+                if fits and (over or said["ran"] >= enough + start.unseen):
+                    return found
+                if over or said["ran"] > seconds * 5 + NO_NETWORK:
+                    raise self._differs()
+            await asyncio.sleep(LOOK_AGAIN if may_die else LOOK_EVERY)
+
+    def _may_die(self, n: int) -> bool:
+        """At the end of the stretch, or of the next one if nobody sees that."""
+        after = self._stretches[n - 1] if n else None
+        return self._stretches[n].died or bool(
+            after and after.died and not after.frames
+        )
 
     def _learn(self, said: dict) -> None:
         """It counts as judged once it could be, in any copy."""

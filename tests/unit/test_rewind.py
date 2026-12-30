@@ -32,6 +32,21 @@ except KeyboardInterrupt:
     while True:
         print('on'); time.sleep(0.05)
 """
+# It is asked to stop twice, and hears the second time when it has ended.
+TALKS_AS_IT_ENDS = """
+import asyncio, time
+handlers = get_ipython().kernel.control_handlers
+stop = handlers['interrupt_request']
+async def late(*request):
+    await asyncio.sleep(2.5)
+    await stop(*request)
+try:
+    print('on'); time.sleep(300)
+except KeyboardInterrupt:
+    handlers['interrupt_request'] = late
+    for n in range(26):
+        print('on'); time.sleep(0.05)
+"""
 SAVES = """
 import time
 try:
@@ -153,6 +168,14 @@ def test_a_loop_that_prints_on_is_soon_stopped_again(client, fake, tree):
     asked = time.monotonic()
     assert "inside cell 1" in run(client, "%unrun 0.1s")
     assert time.monotonic() - asked < 4
+
+
+def test_a_stop_that_comes_late_does_not_stop_the_next_cell(client, fake, tree):
+    fake.goes_on = TALKS_AS_IT_ENDS
+    start(client, SLEEP)
+    eventually(lambda: len(inside(tree)) >= 3)
+    assert "inside cell 1" in run(client, "%unrun 0.1s")
+    assert run(client, "import time; time.sleep(2); 'well'") == "'well'"
 
 
 def test_time_stands_still_between_cells(client, fake, tree):

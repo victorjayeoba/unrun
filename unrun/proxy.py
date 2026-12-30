@@ -1053,15 +1053,20 @@ class Proxy:
         ipykernel loses a stop that comes in the middle of a print, and such a cell goes
         on printing. A quiet one may be saving something, so it is given more time."""
         clock = asyncio.get_running_loop().time
-        asked, told = set(), clock()
+        asked, told, again = set(), clock(), False
         while True:
             asked.add(await self._ask(kernel, "shell", "kernel_info_request"))
             answered, talks = await self._listen(kernel, asked)
-            if answered:
+            if answered and not again:
                 return
-            if clock() - told > (STOP_AGAIN_LOUD if talks else STOP_AGAIN):
+            if answered:
+                # The cell may have ended before that stop came, which must not end the
+                # next one. Control answers once it is through.
+                await self._greet(kernel, "control")
+                asked, again = set(), False
+            elif clock() - told > (STOP_AGAIN_LOUD if talks else STOP_AGAIN):
                 await self._ask(kernel, "control", "interrupt_request")
-                told = clock()
+                told, again = clock(), True
 
     def _disconnect(self) -> None:
         for task in self._kernel_tasks:

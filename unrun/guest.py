@@ -32,11 +32,14 @@ class Watch:
         self.condition = condition
         self.state = "armed"
         self._judge = Judge(condition)
-        # As it was judged last.
+        # As it was judged last, and as it was last in each function, for which the same
+        # name may be another variable.
         self._true: bool | None = None
+        self._true_in: dict = {}
         self._main = threading.main_thread().ident
         self._go = threading.Event()
         self._stop_at: int | None = None
+        self._function = ""
         self._hold = False
         # The last line in each function, of all, and outside of functions.
         self._last_lines: dict = {}
@@ -53,12 +56,19 @@ class Watch:
         sys.monitoring.register_callback(TOOL, LINE, self._line)
         sys.monitoring.set_events(TOOL, LINE)
 
-    def go(self, at: int, stop_at: int | None = None, hold: bool = False) -> None:
-        """From where it is held after so many lines, to where another copy stops, or
-        until the cell is over. With `hold` it is held each time it became true."""
+    def go(
+        self,
+        at: int,
+        stop_at: int | None = None,
+        function: str = "",
+        hold: bool = False,
+    ) -> None:
+        """From where it is held after so many lines, until the cell is over, or to where
+        another copy stops and says what that function sees. With `hold` it is held each
+        time it became true."""
         if self.state not in ("held", "found") or at != self._lines:
             return
-        self._stop_at, self._hold = stop_at, hold
+        self._stop_at, self._function, self._hold = stop_at, function, hold
         self._since = self._since or time.perf_counter()
         self.state = "running"
         self._go.set()
@@ -69,7 +79,7 @@ class Watch:
             return
         sys.monitoring.set_events(TOOL, 0)
         self._lines += 1
-        self._see(names, names, self._last_of_cell)
+        self._see(names, names, ("", "<module>"), self._last_of_cell)
         self._leave("over")
 
     def look(self) -> dict:
@@ -99,16 +109,17 @@ class Watch:
         self.state = state
         self._go.wait()
 
-    def _see(self, names: dict, own: dict, last: tuple[str, int]) -> bool:
+    def _see(self, names: dict, own: dict, function, last: tuple[str, int]) -> bool:
         """Whether it became true, which the line before this one did."""
         true = self._judge.of(names, own)
-        became = bool(true) and not self._true
+        became = bool(true) and not self._true and not self._true_in.get(function)
         if true is not None:
-            self._true = true
+            self._true = self._true_in[function] = true
         if became:
             self._found = {
                 "lines": self._lines,
                 "trail": self._trail,
+                "function": function[1],
                 "line": last[1],
                 "source": linecache.getline(*last).strip(),
                 "values": self._judge.values(names | own),
@@ -123,17 +134,17 @@ class Watch:
         began, frame = time.perf_counter(), sys._getframe(1)
         names, own, place = frame.f_globals, frame.f_locals, (code.co_filename, number)
         if self.state == "armed":
-            self._true = self._judge.around(frame)
+            self._true_in = self._judge.around(frame)
+            self._true = next(iter(self._true_in.values()), None)
             self._previous = self._last_of_cell = place
             self._wait("held")
             began = time.perf_counter()
         else:
             self._lines += 1
-            # Not the code object, for each statement of a cell has one of its own.
-            function = code.co_filename, code.co_qualname
+            function = _function(code)
             if self._stop_at is None:
                 last = self._last_lines.get(function, self._previous)
-                if self._see(names, own, last) and self._hold:
+                if self._see(names, own, function, last) and self._hold:
                     self._wait("found")
             self._previous = self._last_lines[function] = place
             if code.co_name == "<module>":
@@ -141,7 +152,7 @@ class Watch:
             self._trail = (self._trail * 31 + number) % 2**32
         if self._lines == self._stop_at:
             self._true = self._judge.of(names, own)
-            self._values = self._judge.values(names | own)
+            self._values = self._judge.values(_seen_in(self._function, frame))
             self._leave("stopped")
             raise Stopped
         self._watching += time.perf_counter() - began
@@ -156,14 +167,16 @@ class Judge:
         # Why it could not be judged, until it could be for the first time.
         self.error: str | None = ""
 
-    def around(self, frame) -> bool | None:
-        """In the innermost of the user's functions that has the names."""
+    def around(self, frame) -> dict[tuple[str, str], bool]:
+        """In each of the user's functions that has the names, the innermost first."""
+        found = {}
         while frame:
             if not frame.f_code.co_filename.startswith(LIBRARIES):
-                if (true := self.of(frame.f_globals, frame.f_locals)) is not None:
-                    return true
+                true = self.of(frame.f_globals, frame.f_locals)
+                if true is not None:
+                    found.setdefault(_function(frame.f_code), true)
             frame = frame.f_back
-        return None
+        return found
 
     def of(self, names: dict, own: dict) -> bool | None:
         try:
@@ -238,10 +251,23 @@ class Guest:
 
     def _judge_now(self, judge: Judge) -> bool | None:
         frame = sys._current_frames().get(threading.main_thread().ident)
-        if (true := judge.around(frame)) is not None:
+        for true in judge.around(frame).values():
             return true
         names = self._kernel.shell.user_ns
         return judge.of(names, names)
+
+
+def _function(code) -> tuple[str, str]:
+    """Not the code object, for each statement of a cell has one of its own."""
+    return code.co_filename, code.co_qualname
+
+
+def _seen_in(function: str, frame) -> dict:
+    """The names there, when it is in the middle of a call, or else here."""
+    outer = frame
+    while outer and outer.f_code.co_qualname != function:
+        outer = outer.f_back
+    return (outer or frame).f_globals | (outer or frame).f_locals
 
 
 def _is_own(task: asyncio.Task) -> bool:

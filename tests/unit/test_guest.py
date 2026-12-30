@@ -127,7 +127,8 @@ def found_and_stopped(kernel, condition, code):
         until(client, "held")
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
-    ask(second, "go", at=0, stop_at=found["lines"] - 1)
+    stop = {"stop_at": found["lines"] - 1, "function": found["function"]}
+    ask(second, "go", at=0, **stop)
     stopped = until(second, "stopped")
     assert reply_for(second, second.cell)["ename"] == "Stopped"
     return found, stopped, second
@@ -170,6 +171,30 @@ def test_it_sees_what_a_function_calls_its_own(kernel):
     assert found["values"] == {"weight": "11.39"}
     assert found["source"] == "weight = grow(weight)"
     assert stopped["values"] == {"weight": "7.594"}
+
+
+def test_another_variable_of_that_name_does_not_make_it_true_again(kernel):
+    code = "weight = 0\n" + IN_A_FUNCTION.lstrip().replace("(weight)", "(before)")
+    code = code.replace("grow(before)\ndef", "grow(weight)\ndef")
+    code = code.replace("return weight * 1.5", "return before * 1.5")
+    found, stopped, _ = found_and_stopped(kernel, "weight > 10", code)
+    assert found["values"] == {"weight": "11.39"}
+    assert stopped["values"] == {"weight": "7.594"}
+
+
+def test_what_a_function_did_to_its_argument_counts_once(kernel):
+    code = (
+        "def update(weights):\n"
+        "    weights[0] *= 2\n"
+        "    done = True\n"
+        "weights = [1]\n"
+        "for step in range(9):\n"
+        "    update(weights)\n"
+        "    seen = step"
+    )
+    found, stopped, client = found_and_stopped(kernel, "weights[0] > 10", code)
+    assert found["source"] == "weights[0] *= 2"
+    assert run(client, "weights, step, seen") == "([8], 3, 2)"
 
 
 def test_another_way_through_the_code_leaves_another_trail(kernel):

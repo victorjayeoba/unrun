@@ -14,28 +14,49 @@ from run import RESULTS, host, notebook, seconds, taken_back
 
 from helpers import reply_for, run, start
 
-CELL = """
+BEGIN = """
 work = Work({seed}, "work.bin")
+work.step()
 rounds.append({seed})
 print("on")
-while True:
-    work.step()
-    if len(work.at) == 1800:
-        {end}
-    time.sleep(0.01)
 """
+LOOPS = {
+    "a loop": """
+while time.time() - work.at[0] < {limit}:
+    work.step()
+    time.sleep(0.01)
+""",
+    "a function that catches errors": """
+def go_on():
+    while time.time() - work.at[0] < {limit}:
+        try:
+            work.step()
+        except Exception as error:
+            print("a step failed", error)
+        time.sleep(0.01)
+go_on()
+""",
+    "long calls into C": """
+from hashlib import pbkdf2_hmac
+while time.time() - work.at[0] < {limit}:
+    work.step()
+    pbkdf2_hmac("sha256", work.chain.encode(), b"", 500_000)
+""",
+}
 ASK = """
 import json
 print(json.dumps({"at": work.at, "parts": work.parts(), "rounds": rounds}))
 """
-# How the cell ends, and how often. By itself it does so 18 seconds in or later.
+# How the cell ends, how many seconds in, and how often.
 ENDS = {
-    "still ran": ("pass", 70),
+    "still ran": ("", 300, 55),
+    "ended, and its result was looked at": ("", 18, 15),
     "spoiled its data and failed": (
         "work.memory[:] = b''; work.objects = None; os.remove('work.bin'); 1 / 0",
+        18,
         15,
     ),
-    "killed the kernel": ("os.kill(os.getpid(), 9)", 15),
+    "killed the kernel": ("os.kill(os.getpid(), 9)", 18, 15),
 }
 # Seconds that the clocks in and outside of the machine may differ.
 CLOCKS = 0.1
@@ -76,7 +97,10 @@ def wait_for_output(client, cell):
 
 def rewind(client, end, seed, rounds, chance):
     """One line of the results."""
-    cell = start(client, CELL.format(seed=seed, end=ENDS[end][0]))
+    code, limit, _ = ENDS[end]
+    loop = chance.choice([*LOOPS])
+    going = BEGIN.format(seed=seed) + LOOPS[loop].format(limit=limit)
+    cell = start(client, going + code)
     rounds.append(seed)
     if end == "still ran":
         wait_for_output(client, cell)
@@ -87,8 +111,10 @@ def rewind(client, end, seed, rounds, chance):
         moment = time.time()
         took, answer = seconds(taken_back, client, cell, f"%unrun {age}s")
     else:
-        failed = reply_for(client, cell, 60)
-        assert failed["ename"] in ("ZeroDivisionError", "KernelDied"), failed
+        ended = reply_for(client, cell, 60)
+        assert ended["status"] == ("ok" if "looked" in end else "error"), ended
+        if "looked" in end:
+            assert int(run(client, "len(work.at)")) > 10
         # So far back that the cell does not get to its end again.
         age, moment = 6, time.time()
         took, answer = seconds(run, client, f"%unrun {age}s", 60)
@@ -104,6 +130,7 @@ def rewind(client, end, seed, rounds, chance):
     back = moment - max(at for at in said["at"] if at < asked)
     since = [at for at in said["at"] if at >= asked]
     return {
+        "in": loop,
         "steps": len(said["at"]),
         "seconds back": round(back, 2),
         "as it said": int(re.search(r"(\d+) s earlier", answer)[1]),
@@ -122,7 +149,7 @@ def rewinds(times, in_one, seed):
             run(client, Path(work.__file__).read_text() + "\nrounds = []")
             rounds = []
             for number in range(first, min(first + in_one, times + 1)):
-                [end] = chance.choices([*ENDS], [often for _, often in ENDS.values()])
+                [end] = chance.choices([*ENDS], [often for *_, often in ENDS.values()])
                 line = {"number": number, "the cell": end}
                 try:
                     line |= rewind(client, end, seed * 1000 + number, rounds, chance)

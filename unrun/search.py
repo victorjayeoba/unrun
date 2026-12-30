@@ -17,8 +17,8 @@ log = logging.getLogger("unrun")
 
 # How many copies run at a time.
 SIDE_BY_SIDE = 3
-# Seconds between two looks at a copy.
-LOOK_EVERY = 0.1
+# Seconds between two looks at a copy, and at one that stands still each time.
+LOOK_EVERY, LOOK_AGAIN = 0.1, 0.01
 # Seconds without an answer after which a copy is asked again, if it is alive.
 ASK_AGAIN = 5
 # Seconds that all of it may take.
@@ -230,7 +230,7 @@ class Search:
                     return found
                 if over or said["ran"] > stretch.seconds * 5 + 2:
                     raise self._differs()
-            await asyncio.sleep(LOOK_EVERY)
+            await asyncio.sleep(LOOK_AGAIN if stretch.died else LOOK_EVERY)
 
     def _learn(self, said: dict) -> None:
         """It counts as judged once it could be, in any copy."""
@@ -244,7 +244,8 @@ class Search:
         copy = await self._start_copy(point)
         try:
             await copy.until("held")
-            await copy.ask("go", at=0, stop_at=found["lines"] - 1)
+            stop = {"stop_at": found["lines"] - 1, "function": found["function"]}
+            await copy.ask("go", at=0, **stop)
             stopped = await copy.until("stopped", "over")
             if stopped["state"] == "over" or stopped["trail"] != found["trail"]:
                 raise self._differs()

@@ -1,0 +1,53 @@
+name: searches
+
+on:
+  # 200 take 10 servers a quarter of an hour, so not on every push.
+  push:
+    branches: [searches]
+    paths:
+      - unrun/**
+      - bench/searches.py
+      - .github/workflows/searches.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: searches-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  searches:
+    name: searches ${{ matrix.seed }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Run
+        env:
+          UNRUN_LOG: DEBUG
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+          source .virtax/env
+          .venv/bin/python bench/searches.py searches 20 10 ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: searches-${{ matrix.seed }}
+          path: bench/results/searches/
+      - name: What virtax logged
+        if: failure()
+        run: |
+          source .virtax/env || true
+          vx machine list || true
+          vx cluster pool || true
+          sudo journalctl -u virtax-worker --no-pager -n 200 || true
+          sudo journalctl -u virtax-control --no-pager -n 200 || true

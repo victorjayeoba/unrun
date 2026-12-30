@@ -705,18 +705,23 @@ class Proxy:
 
     async def _go_before(self, condition: str, request: wire.Msg) -> str:
         """To the line that made the condition true."""
-        stretches = self._stretches()
+        stretches, gap = self._stretches()
         if not stretches:
             raise ValueError("no cell has run that could be searched")
         now = Start(None)
         if not self._died:
             said = await self._consult("judge", condition=condition)
             now = Start(said["true"], said["place"]) if said else Start(None, ANYWHERE)
-        looking = f"looking for the line, in copies from {len(stretches)} snapshots\n"
+        looking = f"looking for the line, in copies from {len(stretches)} snapshots"
+        if gap:
+            looking += f", from cell {stretches[-1].cell} on: there is {gap}"
+        looking += "\n"
         await self._publish(request, "stream", {"name": "stdout", "text": looking})
-        search = Search(self._machines, self._make, self._vm, self._key, self._name)
+        self._search = Search(
+            self._machines, self._make, self._vm, self._key, self._name
+        )
         self._searching = self._tasks.create_task(
-            _outcome(search.find(condition, stretches, now))
+            _outcome(self._search.find(condition, stretches, now))
         )
         await asyncio.wait([self._searching])
         if self._searching.cancelled():
@@ -739,23 +744,27 @@ class Proxy:
         await self._take_point("cell")
         return f"{where}, {back:.0f} s earlier\n{found.text}"
 
-    def _stretches(self) -> list[Stretch]:
-        """What ran after each point of this branch, the newest first."""
+    def _stretches(self) -> tuple[list[Stretch], str]:
+        """What ran after each point of this branch, the newest first, back to where one
+        is missing."""
         points = self._tree.points(self._branch)
         ends = [(point.cell, point.at) for point in points[1:]]
         ends.append((self._last_cell, self._now()))
-        stretches = []
+        stretches, gap = [], ""
         for point, (end, until) in zip(points, ends, strict=True):
             cell, frames = point.cell, None
             if point.kind == "cell":
                 cell += 1
                 frames = self._sent.get((self._branch, cell))
-                if end < cell or not frames:
-                    continue
+            if end < cell:
+                continue
+            if end > cell:
+                stretches, gap = [], f"no snapshot between cell {cell} and cell {end}"
+                continue
             stretches.append(Stretch(point, until - point.at, cell, frames))
         if stretches:
             stretches[-1].died = self._died
-        return stretches[::-1]
+        return stretches[::-1], gap
 
     def _point_of_age(self, age: float) -> tuple[Point, str]:
         """The newest point at least that old. Time between cells does not count, for
@@ -1121,7 +1130,10 @@ class Proxy:
                     await self._shut_down(request)
                 if request.header["msg_type"] == "interrupt_request":
                     if self._searching and not self._searching.done():
-                        self._searching.cancel()
+                        # Not twice, nor once it is only clearing away.
+                        if not self._search.is_ending:
+                            self._search.is_ending = True
+                            self._searching.cancel()
                         continue
                     if self._running:
                         self._running.stopped = True

@@ -11,6 +11,8 @@ from jupyter_client import BlockingKernelClient
 from test_guest import FALLS_AND_GROWS, ask, until
 from test_proxy import eventually
 
+from unrun import search
+
 TELLING = Path(__file__).with_name("telling.py")
 GROWS = """
 for step in range(40):
@@ -219,3 +221,69 @@ def test_the_stop_button_ends_the_search(client, fake):
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
     assert run(client, "n > 0") == "True"
+
+
+def test_a_copy_that_goes_another_way_finds_nothing(client, monkeypatch, tmp_path):
+    """It would go on to where the notebook has never been."""
+    monkeypatch.setattr(search, "NO_NETWORK", 1)
+    run(client, f"import os, time; ran = {str(tmp_path / 'ran')!r}\nn = 0")
+    code = (
+        "again = os.path.exists(ran)\nopen(ran, 'w').close()\n"
+        "while again or n < 20:\n    n += 1\n    time.sleep(0.01)"
+    )
+    run(client, code)
+    assert "did something else" in run(client, "%unrun n > 100", 60)
+    assert run(client, "n") == "20"
+
+
+def test_cells_without_a_snapshot_between_them_are_not_passed_over(client, fake):
+    run(client, "loss = 1")
+    fake.fail_next.add("capture")
+    run(client, "other = 2")
+    run(client, "loss = 20\nloss = 5")
+    run(client, "other = 3")
+    said = run(client, "%unrun loss > 10", 60)
+    assert "no snapshot between cell 2 and cell 3" in said
+
+
+def test_what_is_no_condition_is_refused_at_once(client):
+    run(client, "x = 1")
+    assert "UnrunError" in run(client, "%unrun await f() > 1", 10)
+
+
+def stop(client):
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+
+
+def slowly(call):
+    def slow(*args):
+        time.sleep(1)
+        return call(*args)
+
+    return slow
+
+
+def test_two_stops_are_as_good_as_one(client, fake):
+    run(client, "n = 0")
+    cell = start(client, FOREVER)
+    time.sleep(0.5)
+    asked = start(client, "%unrun n < 0")
+    # A copy is being made.
+    eventually(lambda: "start_from" in fake.names())
+    stop(client)
+    time.sleep(0.15)
+    stop(client)
+    assert "stopped" in reply_for(client, asked)["evalue"]
+    stop(client)
+    assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
+
+
+def test_a_stop_may_come_too_late(client, fake, monkeypatch):
+    run(client, "loss = 1.0")
+    run(client, GROWS)
+    monkeypatch.setattr(fake, "remove_point", slowly(fake.remove_point))
+    asked = start(client, "%unrun loss > 10")
+    eventually(lambda: "let_out" in fake.names(), 30)
+    stop(client)
+    assert reply_for(client, asked)["status"] == "ok"
+    assert run(client, "loss") == "7.59375"

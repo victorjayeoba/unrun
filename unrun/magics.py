@@ -44,6 +44,7 @@ def parse(code: str) -> Command | None:
 def _is_condition(text: str) -> bool:
     """A name alone is more likely a mistake."""
     try:
+        compile(text, "<condition>", "eval")
         said = ast.parse(text, mode="eval").body
     except (SyntaxError, ValueError):
         return False

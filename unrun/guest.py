@@ -3,6 +3,7 @@ which answers in the middle of a cell too."""
 
 import asyncio
 import linecache
+import os
 import sys
 import threading
 import time
@@ -11,13 +12,16 @@ import zlib
 import psutil
 from ipykernel.kernelapp import IPKernelApp
 
-LINE, DISABLE = sys.monitoring.events.LINE, sys.monitoring.DISABLE
+LINE, CALLED = sys.monitoring.events.LINE, sys.monitoring.events.PY_START
+DISABLE = sys.monitoring.DISABLE
 # 0, 1, 2 and 5 are kept for debuggers, coverage, profilers and optimizers.
 TOOL = 3
-# Lines in here are not the user's.
-LIBRARIES = (sys.prefix, sys.base_prefix, "<frozen", __file__)
+# Lines in here are not the user's. What has no file was made up by a library, as is done
+# for each namedtuple.
+LIBRARIES = (sys.prefix, sys.base_prefix, "<", __file__)
 # In place of a place that is not known.
 ANYWHERE = ""
+TRIES = 10
 OWN_TASKS = ("/ipykernel/", "/tornado/", "/zmq/", "/IPython/")
 
 
@@ -39,18 +43,21 @@ class Watch:
         # name may be another variable.
         self._true: bool | None = None
         self._true_in: dict = {}
-        self._main = threading.main_thread().ident
+        self._main, self._process = threading.main_thread().ident, os.getpid()
         self._go = threading.Event()
         self._stop_at: int | None = None
         self._function = ""
         self._hold = False
-        # Where it was held first, and the place it should come by, once it did.
+        # Where it was held first, the place it should come by, and what was true there.
         self._place: list | None = None
         self._meet: list | str | None = None
-        self._met = False
-        # The last line in each function, of all, and outside of functions.
-        self._last_lines: dict = {}
-        self._previous = self._last_of_cell = ("", 0)
+        self._met: dict | None = None
+        # The last line in each call that goes on, and outside of functions.
+        self._last_lines: dict[int, tuple[str, int]] = {}
+        self._last_of_cell = ("", 0)
+        # Whether the next line is the first one of a call.
+        self._called = False
+        self._ended = False
         self._lines = self._trail = 0
         # When it was let go, how much of the time since then the watching took, and how
         # long it ran in all.
@@ -61,7 +68,8 @@ class Watch:
         self._values: dict = {}
         sys.monitoring.use_tool_id(TOOL, "unrun")
         sys.monitoring.register_callback(TOOL, LINE, self._line)
-        sys.monitoring.set_events(TOOL, LINE)
+        sys.monitoring.register_callback(TOOL, CALLED, self._call)
+        sys.monitoring.set_events(TOOL, LINE | CALLED)
 
     def go(
         self,
@@ -78,19 +86,25 @@ class Watch:
             return
         self._stop_at, self._function, self._hold = stop_at, function, hold
         if at == 0:
-            self._meet, self._met = meet, meet in (ANYWHERE, self._place)
+            self._meet = meet
+            if meet and meet == self._place:
+                self._met = self._as_it_is()
         self._since = self._since or time.perf_counter()
         self.state = "running"
         self._go.set()
 
     def end(self, names: dict) -> None:
         """The cell is over, and there was no line after its last one to judge."""
-        if self.state in ("stopped", "over"):
+        if self._ended:
             return
+        self._ended = True
         sys.monitoring.set_events(TOOL, 0)
-        self._lines += 1
-        self._see(names, names, ("", "<module>"), self._last_of_cell)
-        self._leave("over")
+        if self.state != "stopped":
+            self._lines += 1
+            function = self._last_of_cell[0], "<module>"
+            self._see(names, names, function, self._last_of_cell)
+            self._halt("over")
+        sys.monitoring.free_tool_id(TOOL)
 
     def look(self) -> dict:
         return {
@@ -100,19 +114,22 @@ class Watch:
             "trail": self._trail,
             "ran": self._ran(),
             "place": self._place,
-            "met": self._met,
+            "met": self._as_it_is() if self._meet == ANYWHERE else self._met,
             "found": self._found,
             "values": self._values,
         }
+
+    def _as_it_is(self, names: dict | None = None) -> dict:
+        """Also outside of the function that it is in, like the next cell sees it."""
+        outside = names is not None and self._judge.of(names, names)
+        return {"true": bool(self._true or outside), "found": self._found}
 
     def _ran(self) -> float:
         if self._took is not None or not self._since:
             return self._took or 0.0
         return time.perf_counter() - self._since - self._watching
 
-    def _leave(self, state: str) -> None:
-        sys.monitoring.set_events(TOOL, 0)
-        sys.monitoring.free_tool_id(TOOL)
+    def _halt(self, state: str) -> None:
         self._took = self._ran()
         self.state = state
 
@@ -138,37 +155,61 @@ class Watch:
             }
         return became
 
-    def _line(self, code, number: int):
-        if code.co_filename.startswith(LIBRARIES):
+    def _call(self, code, _):
+        if not _is_users(code):
             return DISABLE
-        if threading.get_ident() != self._main:
-            return None
+        self._called = self._called or self._is_mine()
+        return None
+
+    def _is_mine(self) -> bool:
+        """Not of another thread, nor of a process that the cell has started."""
+        return threading.get_ident() == self._main and os.getpid() == self._process
+
+    def _line(self, code, number: int):
+        if not _is_users(code):
+            return DISABLE
         began, frame = time.perf_counter(), sys._getframe(1)
+        if not self._is_mine():
+            return None
+        if self.state == "stopped":
+            # The user's code may have caught the one before.
+            raise Stopped
+        called, self._called = self._called, False
         names, own, place = frame.f_globals, frame.f_locals, (code.co_filename, number)
         if self.state == "armed":
             self._true_in = self._judge.around(frame)
             self._true = next(iter(self._true_in.values()), None)
-            self._previous = self._last_of_cell = place
-            self._place = _where(_stack(frame))
+            stack = _stack(frame)
+            self._last_of_cell = place
+            for each, line in reversed(stack):
+                self._last_lines[id(each)] = each.f_code.co_filename, line
+                if _is_users(each.f_code) and each.f_code.co_name == "<module>":
+                    self._last_of_cell = self._last_lines[id(each)]
+            self._place = _where(stack)
             self._wait("held")
             began = time.perf_counter()
         else:
             self._lines += 1
             function = _function(code)
             if self._stop_at is None:
-                last = self._last_lines.get(function, self._previous)
+                last = self._last_lines.get(id(frame), place)
+                if code.co_name == "<module>":
+                    last = self._last_of_cell
+                elif called:
+                    last = _called_from(frame) or self._last_of_cell
                 if self._see(names, own, function, last) and self._hold:
                     self._wait("found")
-            self._previous = self._last_lines[function] = place
+            self._last_lines[id(frame)] = place
             if code.co_name == "<module>":
                 self._last_of_cell = place
             self._trail = (self._trail * 31 + number) % 2**32
-            if not self._met and self._meet and self._meet[1] == number:
-                self._met = self._meet == _where(_stack(frame))
+            if self._meet and self._meet[1] == number:
+                if self._meet == _where(_stack(frame)):
+                    self._met = self._as_it_is(names)
         if self._lines == self._stop_at:
             self._true = self._judge.of(names, own)
             self._values = self._judge.values(_seen_in(self._function, frame))
-            self._leave("stopped")
+            self._halt("stopped")
             raise Stopped
         self._watching += time.perf_counter() - began
         return None
@@ -186,7 +227,7 @@ class Judge:
         """In each of the user's functions that has the names, the innermost first."""
         found = {}
         while frame:
-            if not frame.f_code.co_filename.startswith(LIBRARIES):
+            if _is_users(frame.f_code):
                 true = self.of(frame.f_globals, frame.f_locals)
                 if true is not None:
                     found.setdefault(_function(frame.f_code), true)
@@ -220,7 +261,10 @@ class Guest:
         self._watched_by = ""
         self._in_cell = False
         # Where the last cell was, if somebody stopped it.
-        self._stopped_at: list | None = None
+        self._stopped_at: list | str | None = None
+        self._is_stopped = False
+        self._stop = kernel.control_handlers["interrupt_request"]
+        kernel.control_handlers["interrupt_request"] = self._on_stop
         kernel.control_handlers["unrun_request"] = self._answer
         kernel.shell.events.register("pre_run_cell", self._begin)
         kernel.shell.events.register("post_run_cell", self._end)
@@ -228,7 +272,11 @@ class Guest:
     def _begin(self, info) -> None:
         self._loop = asyncio.get_running_loop()
         self._own_threads = self._own_threads or set(threading.enumerate())
-        self._in_cell = True
+        self._in_cell, self._is_stopped = True, False
+
+    async def _on_stop(self, *request) -> None:
+        self._is_stopped = True
+        await self._stop(*request)
 
     def _end(self, result) -> None:
         self._left_work = self._is_at_work()
@@ -236,6 +284,9 @@ class Guest:
         error, self._stopped_at = result.error_in_exec, None
         if isinstance(error, KeyboardInterrupt):
             self._stopped_at = _where(_stack_of(error))
+        if self._is_stopped and not self._stopped_at:
+            # The cell took it in its own way, so nobody knows where that was.
+            self._stopped_at = ANYWHERE
         if self._watch:
             self._watch.end(self._kernel.shell.user_ns)
 
@@ -244,13 +295,15 @@ class Guest:
             case {"do": "rest"}:
                 said = {"at_work": self._left_work or self._is_at_work()}
             case {"do": "judge", "condition": condition}:
-                frame = sys._current_frames().get(threading.main_thread().ident)
-                said = {
-                    "true": self._judge_now(Judge(condition), frame),
-                    "place": self._stopped_at,
-                }
-                if self._in_cell:
-                    said["place"] = _where(_stack(frame)) or ANYWHERE
+                judge, before = Judge(condition), None
+                said = self._judge_now(judge)
+                # A cell may go on to its next step in the middle of this.
+                for _ in range(TRIES):
+                    if said == before:
+                        break
+                    said, before = self._judge_now(judge), said
+                else:
+                    said["place"] = ANYWHERE
             case {"do": "watch", "condition": condition, **more}:
                 # What gets no answer in time is asked again, so it may come twice. One
                 # from somebody else is new: this kernel may be what a search left.
@@ -283,11 +336,20 @@ class Guest:
             for child in psutil.Process().children()
         )
 
-    def _judge_now(self, judge: Judge, frame) -> bool | None:
-        for true in judge.around(frame).values():
-            return true
-        names = self._kernel.shell.user_ns
-        return judge.of(names, names)
+    def _judge_now(self, judge: Judge) -> dict:
+        frame = sys._current_frames().get(threading.main_thread().ident)
+        place = self._stopped_at
+        true = next(iter(judge.around(frame).values()), None)
+        if true is None:
+            names = self._kernel.shell.user_ns
+            true = judge.of(names, names)
+        if self._in_cell:
+            place = _where(_stack(frame)) or ANYWHERE
+        return {"true": true, "place": place}
+
+
+def _is_users(code) -> bool:
+    return not code.co_filename.startswith(LIBRARIES)
 
 
 def _stack(frame) -> list:
@@ -316,9 +378,9 @@ def _where(stack: list) -> list | None:
         if "/IPython/" in frame.f_code.co_filename:
             # What is further out has started the kernel.
             of_cell = len(places)
-        elif not frame.f_code.co_filename.startswith(LIBRARIES):
+        elif _is_users(frame.f_code):
             counts = {
-                name: value if type(value) is int else len(value)
+                name: hash(value) if type(value) is int else len(value)
                 for name, value in list(frame.f_locals.items())
                 if type(value) in (int, list) and name != "In" and name[0] != "_"
             }
@@ -326,6 +388,15 @@ def _where(stack: list) -> list | None:
     if not of_cell:
         return None
     return [*places[0][:2], zlib.crc32(repr(places[:of_cell]).encode())]
+
+
+def _called_from(frame) -> tuple[str, int] | None:
+    """The line of the user's that called this, maybe by way of a library. The event
+    loop calls a task without one."""
+    while frame := frame.f_back:
+        if _is_users(frame.f_code):
+            return frame.f_code.co_filename, frame.f_lineno
+    return None
 
 
 def _function(code) -> tuple[str, str]:

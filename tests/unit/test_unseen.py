@@ -58,21 +58,26 @@ class SimulatedCopy:
             self._state = "watched"
             if stop_at is not None:
                 self._line, self._state = self._line + stop_at, "stopped"
-        rise = program.became_true(self._line, now)
         over = self._state == "watched" and now == end - 1
-        found = {"line": rise, "source": "", "values": {}, "function": "", "trail": 0}
         return {
             "state": "over" if over else self._state,
             "true": program.true[now],
             "ran": (now - self._line) * each,
             "place": self._line,
-            "met": self._meet is not None and now >= self._meet,
+            "met": None
+            if self._meet is None or not self._line <= self._meet <= now
+            else {"true": program.true[self._meet], "found": self._found(self._meet)},
             "stopped_at": None,
             "error": None,
             "trail": 0,
             "values": {},
-            "found": found | {"lines": rise - self._line} if rise else None,
+            "found": self._found(now),
         }
+
+    def _found(self, now: int) -> dict | None:
+        if rise := self._program.became_true(self._line, now):
+            found = {"line": rise, "lines": rise - self._line, "source": ""}
+            return found | {"values": {}, "function": "", "trail": 0}
 
     async def until(self, *states):
         while (said := await self.ask("look"))["state"] not in states:
@@ -137,6 +142,7 @@ def look(program: Program) -> str:
         Program(INSIDE + 150, EARLY, range(110, 115)),
         Program(INSIDE + 20, EARLY, range(110, 115), slower=3),
         Program(INSIDE + 400, EARLY, range(110, 115), slower=3, ends=INSIDE + 20),
+        Program(INSIDE + 400, EARLY, range(110, 122), ends=INSIDE + 20),
     ],
     ids=[
         "the cell ended",
@@ -144,6 +150,7 @@ def look(program: Program) -> str:
         "the cell went on",
         "the copies are slow",
         "it was stopped, and the copies are slow",
+        "it was stopped just before it got false",
     ],
 )
 def test_all_that_the_cell_did_is_looked_at(program):
@@ -152,4 +159,22 @@ def test_all_that_the_cell_did_is_looked_at(program):
 
 def test_a_slow_copy_goes_on_to_where_the_next_one_starts():
     program = Program(INSIDE + 100, EARLY, range(80, 90), slower=3)
+    assert look(program) == "line 80: "
+
+
+@pytest.mark.parametrize("lines", [INSIDE + 100, INSIDE + 400])
+def test_it_may_get_false_right_after_the_next_one_starts(lines):
+    program = Program(lines, EARLY, range(80, INSIDE + 75), slower=0.5)
+    assert look(program) == "line 80: "
+
+
+def test_the_kernel_may_die_right_after_the_next_one_starts():
+    program = Program(INSIDE + 70, EARLY, range(80, 90), dies=True, slower=0.5)
+    assert look(program) == "line 80: "
+
+
+def test_a_copy_may_start_after_the_end():
+    """The notebook was stopped sooner than anybody watches the copy."""
+    program = Program(INSIDE + 900, EARLY, range(80, 90), range(INSIDE + 60, 900))
+    program.ends = INSIDE + 10
     assert look(program) == "line 80: "

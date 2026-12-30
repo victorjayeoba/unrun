@@ -1,10 +1,13 @@
 """The part of unrun that runs inside the kernel, in real kernels on this computer."""
 
 import time
+import zlib
 
 import pytest
 from helpers import connect_client, reply_for, run, start
 from test_proxy import eventually
+
+from unrun.search import ANYWHERE
 
 GROWS = """
 loss = 1.0
@@ -40,6 +43,11 @@ for step in range(100):
         positive = True
     loss = loss * 1.5
 """
+STEPS = """n, seen = 0, []
+while True:
+    n += 1
+    seen.append(n)
+    time.sleep(0.01)"""
 FOREVER = "import time\nn = 0\nwhile True:\n    n += 1\n    time.sleep(0.001)"
 
 
@@ -237,7 +245,31 @@ def test_one_copy_meets_the_place_where_another_was_held(kernel):
     ask(first, "go", at=0, meet=held["place"])
     assert not ask(first, "look")["met"]
     time.sleep(1.5)
-    assert ask(first, "look")["met"]
+    assert ask(first, "look")["met"] == {"true": False, "found": None}
+
+
+def test_a_cell_is_not_seen_as_it_goes_from_one_step_to_the_next(kernel):
+    client = kernel()
+    run(client, "import sys, time\nsys.setswitchinterval(1e-5)")
+    run(client, "globals().update({f'v{n}': '' for n in range(20_000)})")
+    start(client, STEPS)
+    time.sleep(0.5)
+    steps = [("<module>", 5, [("n", n), ("seen", n)]) for n in range(9000)]
+    real = {zlib.crc32(repr([step]).encode()) for step in steps}
+    for _ in range(100):
+        if place := ask(client, "judge", condition="n < 0")["place"]:
+            assert place[1] != 5 or place[2] in real
+
+
+def test_what_a_library_makes_up_is_not_the_users(kernel):
+    client = kernel()
+    run(client, "from collections import namedtuple\nPair = namedtuple('Pair', 'x')")
+    ask(client, "watch", condition="x > 2")
+    start(client, "for n in range(5):\n    pair = Pair(n)")
+    until(client, "held")
+    ask(client, "go", at=0)
+    over = until(client, "over")
+    assert over["found"] is None and "NameError" in over["error"]
 
 
 def test_the_place_where_a_cell_was_stopped_is_known(kernel):
@@ -248,17 +280,20 @@ def test_the_place_where_a_cell_was_stopped_is_known(kernel):
     stopped.control_channel.send(stopped.session.msg("interrupt_request", {}))
     assert reply_for(stopped, cell)["ename"] == "KeyboardInterrupt"
     after = ask(stopped, "judge", condition="n < 0")
+    n = run(stopped, "n")
+    assert ask(stopped, "judge", condition="n < 0")["place"] is None
     assert now["place"] and after["place"]
     for place in now["place"], after["place"]:
         client = kernel()
-        ask(client, "watch", condition="n < 0")
+        ask(client, "watch", condition=f"n == {n}")
         start(client, COUNTS)
         until(client, "held")
         ask(client, "go", at=0, meet=place)
-        time.sleep(1.5)
-        assert ask(client, "look")["met"]
-    run(stopped, "a = 1")
-    assert ask(stopped, "judge", condition="n < 0")["place"] is None
+        time.sleep(2)
+        said = ask(client, "look")
+        assert said["met"] and not said["true"]
+    # How it was there, not how it is by now.
+    assert said["met"]["true"] and said["met"]["found"]
 
 
 def test_another_way_through_the_code_leaves_another_trail(kernel):
@@ -346,3 +381,120 @@ def test_now_is_judged_in_the_middle_of_a_cell_and_after_it(kernel):
     assert ask(client, "judge", condition="los > 3")["true"] is None
     start(client, "def f():\n    mine = 5\n    import time; time.sleep(2)\nf()")
     eventually(lambda: ask(client, "judge", condition="mine == 5")["true"])
+
+
+ENDS_IN_ANOTHER = """
+def report():
+    loss = 0
+    return loss
+loss = 1
+loss = 20
+report()
+"""
+BY_AN_ARGUMENT = """
+def double(loss):
+    twice = loss * 2
+    return twice
+for much in (1, 2, 30, 3):
+    double(much)
+"""
+
+
+@pytest.mark.parametrize(
+    "code, condition, line",
+    [
+        (ENDS_IN_ANOTHER, "loss > 10", "loss = 20"),
+        (BY_AN_ARGUMENT, "loss > 10", "double(much)"),
+    ],
+)
+def test_the_line_that_did_it_is_named(kernel, code, condition, line):
+    client = kernel()
+    ask(client, "watch", condition=condition)
+    start(client, code)
+    until(client, "held")
+    ask(client, "go", at=0)
+    assert until(client, "over")["found"]["source"] == line
+
+
+def test_a_copy_may_be_held_first_inside_a_call(kernel):
+    client = kernel()
+    run(client, "import time\ndef epoch():\n    time.sleep(1)\n    return 20")
+    start(client, "loss = 1\nloss = epoch()\ndone = True")
+    time.sleep(0.5)
+    ask(client, "watch", condition="loss > 10", inside=True)
+    until(client, "held")
+    ask(client, "go", at=0)
+    assert until(client, "over")["found"]["source"] == "loss = epoch()"
+
+
+def test_the_event_loop_may_call_the_users_code(kernel):
+    client = kernel()
+    run(client, "import asyncio\nasync def train():\n    global loss\n    loss = 20")
+    ask(client, "watch", condition="loss > 10")
+    cell = start(client, "loss = 1\nawait asyncio.gather(train())\ndone = True")
+    until(client, "held")
+    ask(client, "go", at=0)
+    assert until(client, "over")["found"]["source"] == "await asyncio.gather(train())"
+    assert reply_for(client, cell)["status"] == "ok"
+
+
+def test_code_that_catches_all_errors_is_stopped_too(kernel):
+    code = "n = 0\nwhile n < 50:\n    try:\n        n += 1\n    except:\n        pass"
+    found, _, stopped = found_and_stopped(kernel, "n > 10", code)
+    assert found["source"] == "n += 1"
+    assert run(stopped, "n") == "10"
+
+
+def test_a_process_that_the_cell_starts_is_let_alone(kernel):
+    code = """
+import os
+n = 0
+for step in range(5):
+    if not (child := os.fork()):
+        for some in range(100):
+            n += 1
+        os._exit(0)
+    status = os.waitpid(child, 0)[1]
+    n += 1
+"""
+    _, _, stopped = found_and_stopped(kernel, "n > 3", code)
+    assert run(stopped, "n, status") == "(3, 0)"
+
+
+def test_a_number_may_be_huge(kernel):
+    client = kernel()
+    run(client, "import math\nbig = math.factorial(3000)")
+    ask(client, "watch", condition="loss > 10")
+    start(client, "loss = 1\nloss = 20")
+    until(client, "held")
+    ask(client, "go", at=0)
+    assert until(client, "over")["found"]["source"] == "loss = 20"
+
+
+CATCHES = """
+import time
+n = 0
+try:
+    while True:
+        n += 1
+        time.sleep(0.01)
+except KeyboardInterrupt:
+    pass
+"""
+WAITS = """
+import asyncio
+while True:
+    await asyncio.sleep(0.01)
+"""
+
+
+@pytest.mark.parametrize("code", [CATCHES, WAITS])
+def test_a_cell_may_end_well_or_in_its_own_way_when_it_is_stopped(kernel, code):
+    client = kernel()
+    cell = start(client, code)
+    time.sleep(0.5)
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    reply_for(client, cell)
+    assert ask(client, "judge", condition="n < 0")["place"] == ANYWHERE
+    run(client, "n = 1")
+    assert ask(client, "judge", condition="n < 0")["place"] is None

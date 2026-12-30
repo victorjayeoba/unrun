@@ -129,6 +129,8 @@ class Search:
         self._key = key
         self._name = name
         self._points: list[str] = []
+        # Nothing stops it any more, for it only clears away.
+        self.is_ending = False
 
     async def find(self, condition: str, stretches: list[Stretch], now: Start) -> Found:
         """The last time it became true counts, so the newest stretch goes first. Some
@@ -158,6 +160,7 @@ class Search:
                 "goes back at once"
             ) from None
         finally:
+            self.is_ending = True
             for look in self._looks:
                 # A second time would keep it from cleaning up.
                 if not look.cancelling():
@@ -200,12 +203,13 @@ class Search:
                 await copy.run(stretch.frames)
             held = await copy.until("held", "over")
             log.debug("search %d: %s in %s", n, held, copy.machine)
-            if held["state"] == "over":
-                self._learn(held)
-                return None
             place, unseen = held["stopped_at"], 0.0
             if inside:
-                place, unseen = held["place"], clock() - began
+                place, unseen = held["place"] or ANYWHERE, clock() - began
+            # It may be past the end already, if the notebook was stopped there.
+            if held["state"] == "over" or unseen > stretch.seconds:
+                self._learn(held)
+                return None
             self._next[n + 1].set_result(Start(held["true"], place, unseen))
             # The copy stands still, so all that start from this point go the same way.
             point = await self._make_or_undo(
@@ -222,7 +226,8 @@ class Search:
                 last -= 1
                 end = await self._next[last]
             seconds = sum(each.seconds for each in self._stretches[last : n + 1])
-            dies = self._stretches[last].died
+            # It may go on a little after the end of its own, and die there.
+            dies = self._stretches[max(last - 1, 0)].died
             await copy.ask("go", at=0, hold=dies, meet=end.place)
             found = await self._follow(copy, seconds + end.unseen, end, dies)
             log.debug("search %d: found %s", n, found)
@@ -249,14 +254,18 @@ class Search:
                 if dies:
                     return found
                 raise
-            true, over = bool(said["true"]), said["state"] == "over"
-            # The same counts may come more than once, so the time has to be up too.
-            there = said["met"] and said["ran"] >= seconds
+            over = said["state"] == "over"
             # Not each program comes by the same place again.
             late = said["ran"] > seconds * 5 + NO_NETWORK
-            if over and not end.unseen and end.true not in (None, true):
+            # The same counts may come more than once, so the time has to be up too.
+            there = said["met"] and (over or late or said["ran"] >= seconds)
+            if there:
+                # It may have changed since then.
+                said, found = said["met"], said["met"]["found"]
+            true = bool(said["true"])
+            if over and not (there or end.unseen) and end.true not in (None, true):
                 raise self._differs()
-            if (over or there or late) and (true or not end.true):
+            if (over or there) and (true or not end.true):
                 return found
             if over or late:
                 raise self._differs()

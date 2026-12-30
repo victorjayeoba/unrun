@@ -228,6 +228,7 @@ class Search:
             seconds = sum(each.seconds for each in self._stretches[last : n + 1])
             # It may go on a little after the end of its own, and die there.
             dies = self._stretches[max(last - 1, 0)].died
+            log.debug("search %d: goes to %s", n, end)
             await copy.ask("go", at=0, hold=dies, meet=end.place)
             found = await self._follow(copy, seconds + end.unseen, end, dies)
             log.debug("search %d: found %s", n, found)

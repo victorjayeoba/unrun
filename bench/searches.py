@@ -179,8 +179,10 @@ def search(client, shape: str, end: str, seed: int, chance: random.Random) -> di
     if "inside cell" not in said:
         raise AssertionError(said)
     right = answer(plan[: last + 1], seed, shape)
+    shown = run(client, "print(json.dumps(seen))", 60)
+    assert shown.endswith("]"), f"{said}, and then: {shown[-300:]}"
     # unrun may say something above it, about its room.
-    seen = json.loads(run(client, "print(json.dumps(seen))", 60).splitlines()[-1])
+    seen = json.loads(shown.splitlines()[-1])
     return {
         "steps": last + 1,
         "right one": len(right),

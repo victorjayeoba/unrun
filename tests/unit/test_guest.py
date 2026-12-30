@@ -97,6 +97,20 @@ def test_a_kernel_that_ran_a_cell_is_at_rest(kernel):
     assert not at_work(client)
 
 
+# On a machine that just came back this takes long the first time. A library does it, so
+# it is not a line of the user's.
+SLOW_SCAN = """
+exec(compile('''
+import psutil, time
+scan = psutil.Process.children
+def slowly(process):
+    time.sleep(1)
+    return scan(process)
+psutil.Process.children = slowly
+''', "<library>", "exec"))
+"""
+
+
 @pytest.mark.parametrize(
     "work",
     [
@@ -296,6 +310,57 @@ def test_the_place_where_a_cell_was_stopped_is_known(kernel):
     assert said["met"]["true"] and said["met"]["found"]
 
 
+# Stops one kernel just there, and does the same in the other without a stop. What it
+# defines is a library's.
+STOPS = """
+exec(compile('''
+import sys
+
+def grow(queue):
+    queue.append(1)
+    if stop:
+        raise KeyboardInterrupt
+
+def at_call(frame, event, _):
+    if frame.f_code.co_name == "step_on":
+        raise KeyboardInterrupt
+
+class Seed(int):
+    def __lt__(self, other):
+        if stop:
+            raise KeyboardInterrupt
+        return False
+''', "<library>", "exec"))
+import numpy as np
+queue, seed = [], Seed(7)
+"""
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "for n in range(3):\n    grow(queue)\n    m = n",
+        "for n in range(3):\n    grow(queue)",
+        "def fill():\n    grow(queue)\n    n = 1\nfill()",
+        "def step_on(n):\n    return n\nsys.settrace(at_call if stop else None)\nstep_on(3)",
+        "n = 1\nrandom = np.random.default_rng(seed)\nn = 2",
+    ],
+    ids=["after a line", "in a loop", "in a function", "at a call", "in compiled code"],
+)
+def test_a_copy_comes_by_wherever_a_cell_was_stopped(kernel, code):
+    stopped, copy = kernel(), kernel()
+    for client in (stopped, copy):
+        run(client, STOPS)
+        run(client, f"stop = {client is stopped}")
+    assert reply_for(stopped, start(stopped, code))["ename"] == "KeyboardInterrupt"
+    place = ask(stopped, "judge", condition="n < 0")["place"]
+    ask(copy, "watch", condition="n < 0")
+    start(copy, code)
+    until(copy, "held")
+    ask(copy, "go", at=0, meet=place)
+    assert until(copy, "over")["met"], place
+
+
 def test_another_way_through_the_code_leaves_another_trail(kernel):
     trails = []
     for way in ("step", "-step"):
@@ -436,6 +501,20 @@ def test_the_event_loop_may_call_the_users_code(kernel):
     ask(client, "go", at=0)
     assert until(client, "over")["found"]["source"] == "await asyncio.gather(train())"
     assert reply_for(client, cell)["status"] == "ok"
+
+
+def test_a_stop_just_after_the_cell_leaves_the_next_one_alone(kernel):
+    client = kernel()
+    run(client, SLOW_SCAN)
+    ask(client, "watch", condition="n > 1")
+    cell = start(client, "n = 1\nn = 2\nn = 3")
+    until(client, "held")
+    ask(client, "go", at=0, stop_at=1)
+    until(client, "stopped")
+    time.sleep(0.3)
+    client.control_channel.send(client.session.msg("interrupt_request", {}))
+    reply_for(client, cell)
+    assert run(client, "n") == "1"
 
 
 def test_code_that_catches_all_errors_is_stopped_too(kernel):

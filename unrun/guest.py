@@ -4,6 +4,7 @@ which answers in the middle of a cell too."""
 import asyncio
 import linecache
 import os
+import signal
 import sys
 import threading
 import time
@@ -16,9 +17,8 @@ LINE, CALLED = sys.monitoring.events.LINE, sys.monitoring.events.PY_START
 DISABLE = sys.monitoring.DISABLE
 # 0, 1, 2 and 5 are kept for debuggers, coverage, profilers and optimizers.
 TOOL = 3
-# Lines in here are not the user's. What has no file was made up by a library, as is done
-# for each namedtuple.
-LIBRARIES = (sys.prefix, sys.base_prefix, "<", __file__)
+# Lines in here are not the user's.
+LIBRARIES = (sys.prefix, sys.base_prefix, __file__)
 # In place of a place that is not known.
 ANYWHERE = ""
 TRIES = 10
@@ -52,6 +52,8 @@ class Watch:
         self._place: list | None = None
         self._meet: list | str | None = None
         self._met: dict | None = None
+        # The same, had it come by when the line there was done.
+        self._met_after: dict | None = None
         # The last line in each call that goes on, and outside of functions.
         self._last_lines: dict[int, tuple[str, int]] = {}
         self._last_of_cell = ("", 0)
@@ -114,7 +116,9 @@ class Watch:
             "trail": self._trail,
             "ran": self._ran(),
             "place": self._place,
-            "met": self._as_it_is() if self._meet == ANYWHERE else self._met,
+            "met": self._as_it_is()
+            if self._meet == ANYWHERE
+            else self._met or self._met_after,
             "found": self._found,
             "values": self._values,
         }
@@ -158,8 +162,17 @@ class Watch:
     def _call(self, code, _):
         if not _is_users(code):
             return DISABLE
-        self._called = self._called or self._is_mine()
+        if self._is_mine():
+            self._called, frame = True, sys._getframe(1)
+            # A stop may come here too, which is not at a line yet.
+            if self._comes_by(frame, frame.f_lineno):
+                self._met = self._as_it_is(frame.f_globals)
         return None
+
+    def _comes_by(self, frame, line: int) -> bool:
+        if not self._meet or self._meet[1] != line:
+            return False
+        return self._meet == _where([(frame, line), *_stack(frame.f_back)])
 
     def _is_mine(self) -> bool:
         """Not of another thread, nor of a process that the cell has started."""
@@ -191,21 +204,22 @@ class Watch:
         else:
             self._lines += 1
             function = _function(code)
+            before = last = self._last_lines.get(id(frame), place)
+            if code.co_name == "<module>":
+                before = last = self._last_of_cell
+            elif called:
+                last = _called_from(frame) or self._last_of_cell
             if self._stop_at is None:
-                last = self._last_lines.get(id(frame), place)
-                if code.co_name == "<module>":
-                    last = self._last_of_cell
-                elif called:
-                    last = _called_from(frame) or self._last_of_cell
                 if self._see(names, own, function, last) and self._hold:
                     self._wait("found")
             self._last_lines[id(frame)] = place
             if code.co_name == "<module>":
                 self._last_of_cell = place
             self._trail = (self._trail * 31 + number) % 2**32
-            if self._meet and self._meet[1] == number:
-                if self._meet == _where(_stack(frame)):
-                    self._met = self._as_it_is(names)
+            if self._comes_by(frame, number):
+                self._met = self._as_it_is(names)
+            elif self._comes_by(frame, before[1]):
+                self._met_after = self._as_it_is(names)
         if self._lines == self._stop_at:
             self._true = self._judge.of(names, own)
             self._values = self._judge.values(_seen_in(self._function, frame))
@@ -279,6 +293,15 @@ class Guest:
         await self._stop(*request)
 
     def _end(self, result) -> None:
+        # A stop has nothing left to stop. In the middle of this it would leave the watch
+        # on, which would end the next cell.
+        stop = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            self._clear_up(result)
+        finally:
+            signal.signal(signal.SIGINT, stop)
+
+    def _clear_up(self, result) -> None:
         self._left_work = self._is_at_work()
         self._in_cell = False
         error, self._stopped_at = result.error_in_exec, None
@@ -349,7 +372,10 @@ class Guest:
 
 
 def _is_users(code) -> bool:
-    return not code.co_filename.startswith(LIBRARIES)
+    """What has no whole path was made up by a library, as is done for each namedtuple,
+    or compiled, as numpy is."""
+    file = code.co_filename
+    return file.startswith("/") and not file.startswith(LIBRARIES)
 
 
 def _stack(frame) -> list:

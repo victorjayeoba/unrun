@@ -114,7 +114,8 @@ def rewind(client, end, seed, rounds, chance):
         ended = reply_for(client, cell, 60)
         assert ended["status"] == ("ok" if "looked" in end else "error"), ended
         if "looked" in end:
-            assert int(run(client, "len(work.at)")) > 10
+            # unrun may say something above it, about its room.
+            assert int(run(client, "len(work.at)").splitlines()[-1]) > 10
         # So far back that the cell does not get to its end again.
         age, moment = 6, time.time()
         took, answer = seconds(run, client, f"%unrun {age}s", 60)

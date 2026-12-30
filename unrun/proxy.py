@@ -13,7 +13,7 @@ import zmq
 import zmq.asyncio
 
 from unrun import magics, wire
-from unrun.search import Search, Stretch
+from unrun.search import ANYWHERE, Search, Start, Stretch
 from unrun.tree import Point, Tree
 from unrun.vm import LAYERS, Endpoints, Machines, VmError
 
@@ -708,15 +708,15 @@ class Proxy:
         stretches = self._stretches()
         if not stretches:
             raise ValueError("no cell has run that could be searched")
-        true_now = None
+        now = Start(None)
         if not self._died:
             said = await self._consult("judge", condition=condition)
-            true_now = said and said["true"]
+            now = Start(said["true"], said["place"]) if said else Start(None, ANYWHERE)
         looking = f"looking for the line, in copies from {len(stretches)} snapshots\n"
         await self._publish(request, "stream", {"name": "stdout", "text": looking})
         search = Search(self._machines, self._make, self._vm, self._key, self._name)
         self._searching = self._tasks.create_task(
-            _outcome(search.find(condition, stretches, true_now))
+            _outcome(search.find(condition, stretches, now))
         )
         await asyncio.wait([self._searching])
         if self._searching.cancelled():

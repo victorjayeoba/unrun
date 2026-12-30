@@ -98,7 +98,7 @@ def test_the_cell_that_did_it_is_found_among_several(client):
     # The same question again, now to a kernel that a search has left.
     run(client, "for n in range(3):\n    balance -= 4")
     said = search(client, "balance < 0")
-    assert "inside cell 4" in said and "balance: 1, then -3" in said
+    assert "inside cell 5" in said and "balance: 1, then -3" in said
 
 
 def test_a_kernel_that_was_killed_comes_back_before_the_line(client):

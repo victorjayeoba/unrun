@@ -25,6 +25,8 @@ ASK_AGAIN = 5
 # Seconds that a copy may take longer than the notebook did. It has no network, and what
 # asks for it waits before it fails.
 NO_NETWORK = 30
+# In place of a place that is not known.
+ANYWHERE = ""
 # Seconds that all of it may take.
 SEARCH_LIMIT = 600
 
@@ -51,6 +53,9 @@ class Start:
     """How true it was when a copy was held for the first time."""
 
     true: bool | None
+    # Where that was, by which the copy before it knows that it has seen enough. None is
+    # at the end of a cell.
+    place: list | str | None = None
     # Seconds that the copy may have run before that. From the middle of a cell it runs
     # at once, and may be over before anybody watches it.
     unseen: float = 0.0
@@ -125,9 +130,7 @@ class Search:
         self._name = name
         self._points: list[str] = []
 
-    async def find(
-        self, condition: str, stretches: list[Stretch], true_now: bool | None
-    ) -> Found:
+    async def find(self, condition: str, stretches: list[Stretch], now: Start) -> Found:
         """The last time it became true counts, so the newest stretch goes first. Some
         older ones run at the same time, because each takes about as long as it did."""
         self._condition = condition
@@ -136,7 +139,7 @@ class Search:
         # What comes after each stretch: the start of the one before it in this list,
         # which the look through that one says.
         self._next = [asyncio.Future() for _ in range(len(stretches) + 1)]
-        self._next[0].set_result(Start(true_now))
+        self._next[0].set_result(now)
         self._looks: list[asyncio.Task] = []
         try:
             async with asyncio.timeout(SEARCH_LIMIT):
@@ -146,6 +149,8 @@ class Search:
                             look = asyncio.create_task(self._look_through(older))
                             self._looks.append(look)
                     if found := await self._looks[n]:
+                        for older in self._looks[n + 1 :]:
+                            older.cancel()
                         return await self._go_before(stretches[n], *found)
         except TimeoutError:
             raise VmError(
@@ -177,27 +182,31 @@ class Search:
         try:
             return await self._run_again(n)
         except Died:
-            return None
+            if self._stretches[n].died:
+                return None
+            raise
         finally:
             if not self._next[n + 1].done():
                 unseen = 0.0 if self._stretches[n].frames else inf
-                self._next[n + 1].set_result(Start(None, unseen))
+                self._next[n + 1].set_result(Start(None, unseen=unseen))
 
     async def _run_again(self, n: int) -> tuple[str, dict] | None:
         stretch, clock = self._stretches[n], asyncio.get_running_loop().time
-        began = clock()
+        began, inside = clock(), not stretch.frames
         copy = await self._start_copy(stretch.point.id)
         try:
-            inside = not stretch.frames
             await copy.ask("watch", condition=self._condition, inside=inside)
             if stretch.frames:
                 await copy.run(stretch.frames)
             held = await copy.until("held", "over")
+            log.debug("search %d: %s in %s", n, held, copy.machine)
             if held["state"] == "over":
                 self._learn(held)
                 return None
-            unseen = clock() - began if inside else 0.0
-            self._next[n + 1].set_result(Start(held["true"], unseen))
+            place, unseen = held["stopped_at"], 0.0
+            if inside:
+                place, unseen = held["place"], clock() - began
+            self._next[n + 1].set_result(Start(held["true"], place, unseen))
             # The copy stands still, so all that start from this point go the same way.
             point = await self._make_or_undo(
                 self._machines.remove_point,
@@ -207,20 +216,26 @@ class Search:
             )
             self._points.append(point)
             await self._call(self._machines.settle, point)
-            await copy.ask("go", at=0, hold=self._may_die(n))
-            found = await self._follow(n, copy, held["true"])
+            # It also goes through what nobody saw after it.
+            last, end = n, await self._next[n]
+            while end.unseen == inf:
+                last -= 1
+                end = await self._next[last]
+            seconds = sum(each.seconds for each in self._stretches[last : n + 1])
+            dies = self._stretches[last].died
+            await copy.ask("go", at=0, hold=dies, meet=end.place)
+            found = await self._follow(copy, seconds + end.unseen, end, dies)
+            log.debug("search %d: found %s", n, found)
             return (point, found) if found else None
         finally:
             await self._remove_copy(copy)
 
     async def _follow(
-        self, n: int, copy: Copy, true_before: bool | None
+        self, copy: Copy, seconds: float, end: Start, dies: bool
     ) -> dict | None:
-        """To the end of the stretch, and through what was not seen of the next one. The
-        last time it became true counts, and in the end it has to be as true as it was
-        then."""
-        may_die, seconds = self._may_die(n), self._stretches[n].seconds
-        found, fits, last = None, False, n
+        """To the end of the stretch. The last time it became true counts, and in the
+        end it has to be as true as it was then."""
+        found = None
         while True:
             try:
                 said = await copy.ask("look")
@@ -231,39 +246,21 @@ class Search:
                     await copy.ask("go", at=found["lines"], hold=True)
                     continue
             except Died:
-                if may_die:
+                if dies:
                     return found
                 raise
-            after = self._next[last]
-            if after.done() and after.result().true and not true_before:
-                for older in self._looks[n + 1 :]:
-                    if not older.cancelling():
-                        older.cancel()
-            over = said["state"] == "over"
-            # One that died says so itself, unless it does not die again.
-            enough = seconds * 2 + 5 if self._stretches[last].died else seconds
-            if over or said["ran"] >= enough:
-                start = await after
-                if start.unseen == inf:
-                    last -= 1
-                    seconds += self._stretches[last].seconds
-                    continue
-                true = bool(said["true"])
-                if over and not start.unseen and start.true not in (None, true):
-                    raise self._differs()
-                fits = fits or not start.true or true
-                if fits and (over or said["ran"] >= enough + start.unseen):
-                    return found
-                if over or said["ran"] > seconds * 5 + NO_NETWORK:
-                    raise self._differs()
-            await asyncio.sleep(LOOK_AGAIN if may_die else LOOK_EVERY)
-
-    def _may_die(self, n: int) -> bool:
-        """At the end of the stretch, or of the next one if nobody sees that."""
-        after = self._stretches[n - 1] if n else None
-        return self._stretches[n].died or bool(
-            after and after.died and not after.frames
-        )
+            true, over = bool(said["true"]), said["state"] == "over"
+            # The same counts may come more than once, so the time has to be up too.
+            there = said["met"] and said["ran"] >= seconds
+            # Not each program comes by the same place again.
+            late = said["ran"] > seconds * 5 + NO_NETWORK
+            if over and not end.unseen and end.true not in (None, true):
+                raise self._differs()
+            if (over or there or late) and (true or not end.true):
+                return found
+            if over or late:
+                raise self._differs()
+            await asyncio.sleep(LOOK_AGAIN if dies else LOOK_EVERY)
 
     def _learn(self, said: dict) -> None:
         """It counts as judged once it could be, in any copy."""

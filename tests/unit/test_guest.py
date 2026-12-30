@@ -213,6 +213,54 @@ def test_a_cell_that_ended_before_it_was_watched_is_over(kernel):
     assert said["state"] == "over" and said["true"] is True
 
 
+COUNTS = """
+import time
+n = 0
+def count():
+    global n
+    for step in range(400):
+        n += 1
+        time.sleep(0.01)
+count()
+"""
+
+
+def test_one_copy_meets_the_place_where_another_was_held(kernel):
+    later, first = kernel(), kernel()
+    start(later, COUNTS)
+    time.sleep(1)
+    ask(later, "watch", condition="n < 0", inside=True)
+    held = until(later, "held")
+    ask(first, "watch", condition="n < 0")
+    start(first, COUNTS)
+    until(first, "held")
+    ask(first, "go", at=0, meet=held["place"])
+    assert not ask(first, "look")["met"]
+    time.sleep(1.5)
+    assert ask(first, "look")["met"]
+
+
+def test_the_place_where_a_cell_was_stopped_is_known(kernel):
+    stopped = kernel()
+    cell = start(stopped, COUNTS)
+    time.sleep(1)
+    now = ask(stopped, "judge", condition="n < 0")
+    stopped.control_channel.send(stopped.session.msg("interrupt_request", {}))
+    assert reply_for(stopped, cell)["ename"] == "KeyboardInterrupt"
+    after = ask(stopped, "judge", condition="n < 0")
+    assert now["place"] and after["place"]
+    for place in now["place"], after["place"]:
+        client = kernel()
+        ask(client, "watch", condition="n < 0")
+        start(client, COUNTS)
+        until(client, "held")
+        ask(client, "go", at=0, meet=place)
+        time.sleep(1.5)
+        assert ask(client, "look")["met"]
+    run(stopped, "a = 1")
+    assert ask(stopped, "judge", condition="n < 0")["place"] is None
+
+
 def test_another_way_through_the_code_leaves_another_trail(kernel):
     trails = []
     for way in ("step", "-step"):

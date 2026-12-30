@@ -18,7 +18,10 @@ def turn(chain, step):
     return (chain * 1103515245 + step + 12345) % 2**31
 """
 # For the function, its value is another variable than the one out here.
-BEGIN = "plan = {plan}\nchain, seen, queue = {seed}, [], []\nvalue, weights = 0, np.zeros(1)"
+BEGIN = (
+    "plan = {plan}\nchain, seen, queue = {seed}, [], []\n"
+    "value, loss, weights = 0, 0, np.zeros(1)"
+)
 # Each step changes the chain, so that one step too many or too few is seen.
 SHAPES = {
     "a loop": (
@@ -77,11 +80,26 @@ for step, much in enumerate(plan):
         "len(queue) > 10",
         None,
     ),
+    # It keeps the processors busy, so its copies are slower than it was.
+    "a training": (
+        """
+x, w = np.random.default_rng(chain).random((50_000, 32)), np.eye(32)
+for step in range(len(plan)):
+    chain = turn(chain, step)
+    w -= x.T @ np.tanh(x @ w) / 1e8
+    loss = plan[step] + chain % 5
+    seen.append(chain)
+    {end}
+""",
+        "loss > 10",
+        "line 5: loss = plan[step] + chain % 5",
+    ),
 }
 # How the cell ends, and how often.
 ENDS = {
-    "ended": ("pass", 50),
-    "still ran": ("if step == {last}: print('on')", 25),
+    "ended": ("pass", 35),
+    "was stopped": ("if step == {last}: print('on')", 20),
+    "still ran": ("if step == {last}: print('on')", 20),
     "failed": ("if step == {last}: plan[step] / 0", 10),
     "killed the kernel": ("if step == {last}: os.kill(os.getpid(), 9)", 15),
 }
@@ -138,7 +156,7 @@ def search(client, shape: str, end: str, seed: int, chance: random.Random) -> di
     code, condition, line = SHAPES[shape]
     plan = make_plan(chance)
     last = len(plan) - 1
-    if end == "still ran":
+    if end in ("still ran", "was stopped"):
         if shape == "a list" and plan[-1]:
             plan += [0] * 5
             last = len(plan) - 1
@@ -151,6 +169,9 @@ def search(client, shape: str, end: str, seed: int, chance: random.Random) -> di
         wait_for_output(client, cell)
         took, said = seconds(found_while_it_runs, client, cell, ask)
     else:
+        if end == "was stopped":
+            wait_for_output(client, cell)
+            client.control_channel.send(client.session.msg("interrupt_request", {}))
         reply_for(client, cell, 90)
         if end == "ended" and chance.random() < 0.5:
             run(client, "len(seen)")

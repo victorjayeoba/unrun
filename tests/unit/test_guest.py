@@ -48,6 +48,18 @@ while True:
     n += 1
     seen.append(n)
     time.sleep(0.01)"""
+# In the moment between the end of the next cell and what unrun does after it.
+STOP_BEFORE_THE_CLEAN_UP = """
+events, cells = get_ipython().events, []
+trigger = events.trigger
+def stop(event, *more):
+    cells.extend([event] if event == "post_run_cell" else [])
+    if len(cells) == 2:
+        events.trigger = trigger
+        raise KeyboardInterrupt
+    trigger(event, *more)
+events.trigger = stop
+"""
 FOREVER = "import time\nn = 0\nwhile True:\n    n += 1\n    time.sleep(0.001)"
 
 
@@ -514,6 +526,19 @@ def test_a_stop_just_after_the_cell_leaves_the_next_one_alone(kernel):
     time.sleep(0.3)
     client.control_channel.send(client.session.msg("interrupt_request", {}))
     reply_for(client, cell)
+    assert run(client, "n") == "1"
+
+
+def test_a_stop_that_comes_before_the_clean_up_leaves_the_next_cell_alone(kernel):
+    client = kernel()
+    # Compiled by itself, so that it is not taken for the user's code.
+    run(client, f"exec({STOP_BEFORE_THE_CLEAN_UP!r})")
+    ask(client, "watch", condition="n > 1")
+    start(client, "n = 1\nn = 2\nn = 3")
+    until(client, "held")
+    ask(client, "go", at=0, stop_at=1)
+    until(client, "stopped")
+    reply_for(client, client.kernel_info())
     assert run(client, "n") == "1"
 
 

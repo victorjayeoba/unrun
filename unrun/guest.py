@@ -280,8 +280,14 @@ class Guest:
         self._stop = kernel.control_handlers["interrupt_request"]
         kernel.control_handlers["interrupt_request"] = self._on_stop
         kernel.control_handlers["unrun_request"] = self._answer
+        kernel.shell.events.register("pre_execute", self._drop_watch)
         kernel.shell.events.register("pre_run_cell", self._begin)
         kernel.shell.events.register("post_run_cell", self._end)
+
+    def _drop_watch(self) -> None:
+        # A stop that comes before `_end` can keep it from running.
+        if self._watch and self._watch.state == "stopped":
+            self._watch.end(self._kernel.shell.user_ns)
 
     def _begin(self, info) -> None:
         self._loop = asyncio.get_running_loop()
@@ -296,8 +302,7 @@ class Guest:
         if threading.current_thread() is not threading.main_thread():
             # A subshell, which no stop reaches.
             return self._clear_up(result)
-        # A stop has nothing left to stop. In the middle of this it would leave the watch
-        # on, which would end the next cell.
+        # A stop has nothing left to stop, and must not end this halfway.
         stop = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
             self._clear_up(result)

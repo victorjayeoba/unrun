@@ -14,7 +14,9 @@ from pathlib import Path
 
 import virtax
 import zmq
+from jupyter_client import BlockingKernelClient
 from lib import (
+    answers,
     attach,
     available_mib,
     boot,
@@ -1090,6 +1092,137 @@ def s22():
     return rows
 
 
+BREAKS = """
+import numpy as np
+np.seterr(all="ignore")
+x = np.linspace(-3, 3, 50_000)[:, None]
+y = np.sin(3 * x)
+rng = np.random.default_rng(0)
+a, b, c = 2 * rng.normal(size=(1, 32)), rng.normal(size=32), np.zeros((32, 1))
+step, loss, losses = 0, 1.0, []
+def train(rate, grow, until):
+    global a, b, c, step, loss
+    for _ in range(until):
+        h = np.tanh(x @ a + b)
+        wrong = h @ c - y
+        back = wrong @ c.T * (1 - h**2)
+        a -= rate * x.T @ back / len(x)
+        b -= rate * back.mean(0)
+        c -= rate * h.T @ wrong / len(x)
+        loss, step, rate = np.mean(wrong**2), step + 1, rate * grow
+        losses.append(float(loss))
+"""
+
+
+def s23(times=10):
+    """Finding the line on which a running training breaks, in copies of its machine."""
+    sys.path.append(str(Path(__file__).parent.parent))
+    from unrun.vm import VirtaxMachines
+
+    machines, rows = VirtaxMachines(), []
+
+    def attach_to(machine):
+        kernel = BlockingKernelClient()
+        ports = {
+            f"{name}_port": int(url.rsplit(":", 1)[1])
+            for name, url in machines.connect(machine).items()
+        }
+        info = {"ip": "127.0.0.1", "transport": "tcp", "key": "k", **ports}
+        kernel.load_connection_info(info)
+        kernel.start_channels()
+        return kernel
+
+    def ask(kernel, do, **content):
+        msg = kernel.session.msg("unrun_request", {"do": do, **content})
+        kernel.control_channel.send(msg)
+        while True:
+            reply = kernel.get_control_msg(timeout=30)
+            if reply["parent_header"]["msg_id"] == msg["header"]["msg_id"]:
+                return reply["content"]
+
+    def until(kernel, state, seconds=60):
+        end = time.monotonic() + seconds
+        while (said := ask(kernel, "look"))["state"] != state:
+            assert time.monotonic() < end, f"{said} is not {state}"
+            time.sleep(0.02)
+        return said
+
+    def reaches_out(machine):
+        code = "import socket; socket.create_connection(('1.1.1.1', 443), 2)"
+        said = machines._sh(
+            machine, f'python -c "{code}" 2>/dev/null && echo yes || echo no'
+        )
+        return said.strip() == "yes"
+
+    for n in range(times):
+        name = f"s23-{n}"
+        first = machines.create_kernel(name, "k")
+        kernel = attach_to(first)
+        answers(kernel)
+        run(kernel, BREAKS)
+        kernel.execute(f"train(0.02, 1.01, {600})")
+        time.sleep(0.4 + 0.15 * n)
+        point = machines.capture(first, name)
+        machines.settle(point)
+        # The whole story, from the one that nobody watched.
+        truth = json.loads(run(kernel, "print(losses)", timeout=60))
+        step = next(i for i, loss in enumerate(truth, 1) if loss > 10)
+
+        began = time.monotonic()
+        took = {}
+
+        def lap(what):
+            nonlocal began
+            took[what] = round(time.monotonic() - began, 2)
+            began = time.monotonic()
+
+        finder = machines.start_from(point, f"{name}-finds", quiet=True)
+        copy = attach_to(finder)
+        ask(copy, "watch", condition="loss > 10")
+        held = until(copy, "held")
+        lap("a copy that is held")
+        quiet = not reaches_out(finder)
+        began = time.monotonic()
+        at_hold = machines.capture(finder, f"{name}-held")
+        machines.settle(at_hold)
+        lap("a point of it")
+        ask(copy, "go")
+        found = until(copy, "found")
+        lap("found")
+        stopper = machines.start_from(at_hold, f"{name}-stops", quiet=True)
+        other = attach_to(stopper)
+        until(other, "held")
+        lap("a second copy")
+        ask(other, "go", stop_at=found["lines"] - 1)
+        stopped = until(other, "stopped")
+        lap("there")
+        machines.let_out(stopper)
+        lap("let out")
+        out = reaches_out(stopper)
+        answers(other)
+        at, loss = json.loads(run(other, "print([step, float(loss)])"))
+        row = {
+            "true_step": step,
+            "stopped_at": at,
+            "loss": loss,
+            "same_loss": loss == truth[at - 1],
+            "held": held,
+            "found": found,
+            "stopped": stopped,
+            "right": at == step - 1 and stopped["trail"] == found["trail"],
+            "quiet": quiet,
+            "out_again": out,
+            "seconds": took,
+        }
+        print(json.dumps(row), flush=True)
+        rows.append(row)
+        for client_ in (kernel, copy, other):
+            client_.stop_channels()
+        machines.remove_kernel(name)
+    right = sum(row["right"] for row in rows)
+    return {"right": f"{right} of {times}", "rows": rows}
+
+
 SPIKES = {
     f.__name__: f
     for f in (
@@ -1124,6 +1257,7 @@ SPIKES = {
         s20,
         s21,
         s22,
+        s23,
     )
 }
 

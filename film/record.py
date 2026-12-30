@@ -1,4 +1,5 @@
-"""Records the film: one take of a notebook on a real virtax, beside what virtax runs."""
+"""Records the film: a notebook on a real virtax, beside what virtax runs.
+Usage: film/record.py take|search"""
 
 import base64
 import json
@@ -140,7 +141,29 @@ def take(page, camera):
     wait(4_000)
 
 
-def main():
+def search(page, camera):
+    mark, wait = camera.mark, page.wait_for_timeout
+    mark("train")
+    training = enter(page, "train(rate=0.02, grow=1.002)")
+    playwright.expect(training).to_contain_text("loss nan", timeout=180_000)
+    mark("nan")
+    wait(3_000)
+    found = enter(page, "%unrun loss > 10", scroll=False)
+    playwright.expect(found).to_contain_text("looking for the line")
+    mark("looking")
+    playwright.expect(found).to_contain_text(", then ", timeout=300_000)
+    mark("found")
+    wait(5_000)
+    step, loss = say(page, "step, float(loss)", scroll=False).strip("()").split(", ")
+    mark("before")
+    assert int(step) >= 100 and float(loss) < 10, (step, loss)
+    wait(2_500)
+    assert "nan" not in say(page, "train(rate=0.1, steps=300)", scroll=False)
+    mark("went on")
+    wait(4_000)
+
+
+def main(scene):
     OUT.mkdir(parents=True, exist_ok=True)
     command = (sys.executable, "-m", "jupyterlab", "--expose-app-in-browser")
     with (
@@ -172,7 +195,7 @@ def main():
             camera = Camera(page)
             camera.start()
             page.wait_for_timeout(2_000)
-            take(page, camera)
+            scene(page, camera)
             camera.stop()
         finally:
             page.screenshot(path=OUT / "last.png")
@@ -180,4 +203,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main({"take": take, "search": search}[sys.argv[1]])

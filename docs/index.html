@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Try unrun: undo for Jupyter notebooks</title>
+    <meta
+      name="description"
+      content="Go back into a training loop that broke, and see what a real virtax machine answered."
+    />
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #202020;
+        --soft: #646464;
+        --rule: #dcdcdc;
+        --cell: #f5f5f5;
+        --lost: #c6c6c6;
+        --blue: #0b62b8;
+        --red: #b3261e;
+        --gutter: 72px;
+        --code: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 860px;
+        padding: 28px 24px 72px;
+        background: #fff;
+        color: var(--ink);
+        font:
+          16px/1.55 system-ui,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+      }
+      header,
+      .text,
+      footer {
+        margin-left: var(--gutter);
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        font-weight: 600;
+      }
+      h1 {
+        margin: 24px 0 10px;
+        max-width: 17em;
+        font-size: 34px;
+        line-height: 1.18;
+        letter-spacing: -0.015em;
+        text-wrap: balance;
+      }
+      h2 {
+        margin: 0 0 4px;
+        font-size: 21px;
+        line-height: 1.3;
+      }
+      p {
+        margin: 0 0 10px;
+        max-width: 62ch;
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 2px;
+      }
+      .soft {
+        max-width: 75ch;
+        color: var(--soft);
+        font-size: 14px;
+      }
+      .part {
+        margin-top: 40px;
+      }
+      .cell {
+        display: grid;
+        grid-template-columns: var(--gutter) minmax(0, 1fr);
+        margin-top: 14px;
+      }
+      .prompt {
+        padding: 8px 12px 0 0;
+        color: var(--blue);
+        font: 13px/1.5 var(--code);
+        text-align: right;
+      }
+      pre {
+        margin: 0;
+        overflow-x: auto;
+        font: 13px/1.5 var(--code);
+      }
+      .code {
+        padding: 7px 10px;
+        border: 1px solid var(--rule);
+        background: var(--cell);
+      }
+      .shown {
+        padding: 7px 10px 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .shown.last-lines {
+        min-height: calc(3 * 1.5em + 7px);
+      }
+      .error {
+        display: block;
+        color: var(--red);
+      }
+      .took {
+        margin: 2px 10px 0;
+        color: var(--soft);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        padding: 7px 10px;
+        border: 1px solid var(--rule);
+        background: var(--cell);
+        font: 13px/1.5 var(--code);
+      }
+      details .code {
+        border-top: 0;
+      }
+      figure {
+        margin: 14px 0 0;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        height: 200px;
+        font:
+          12px system-ui,
+          sans-serif;
+      }
+      figcaption {
+        margin-top: 4px;
+      }
+      .choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 14px 0 4px;
+      }
+      button {
+        min-height: 44px;
+        padding: 0 18px;
+        border: 1px solid var(--blue);
+        border-radius: 4px;
+        background: #fff;
+        color: var(--blue);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #eaf2fa;
+      }
+      button[aria-pressed="true"] {
+        background: var(--blue);
+        color: #fff;
+      }
+      :focus-visible {
+        outline: 3px solid #f0a30a;
+        outline-offset: 2px;
+      }
+      .verdict {
+        margin: 16px 0 0 var(--gutter);
+        font-weight: 600;
+      }
+      footer {
+        margin-top: 64px;
+        padding-top: 16px;
+        border-top: 1px solid var(--rule);
+      }
+      @media (max-width: 600px) {
+        :root {
+          --gutter: 0px;
+        }
+        body {
+          padding: 20px 16px 56px;
+        }
+        h1 {
+          margin-top: 26px;
+          font-size: 28px;
+        }
+        .prompt {
+          padding: 0 0 2px;
+          text-align: left;
+        }
+        .cell {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        button {
+          padding: 0 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span>unrun</span>
+      <a href="https://github.com/victorjayeoba/unrun">Code on GitHub</a>
+    </header>
+
+    <main>
+      <div class="text">
+        <h1>Undo for notebooks, even in the middle of a running cell</h1>
+        <p id="story">
+          A model is training in this notebook. Its learning rate grows a little
+          with every step.
+        </p>
+        <p class="soft">
+          You are looking at a recording. Every answer came from a real
+          <a href="https://github.com/boxd-sh/virtax">virtax</a> machine in
+          <a id="run" href="https://github.com/victorjayeoba/unrun">this run</a
+          >, and <a href="recording.json">this file</a> has all of them. Waiting
+          is cut short. The time under a cell is what it really took.
+        </p>
+        <noscript>
+          <p>
+            <strong>This page needs JavaScript to play the recording.</strong>
+            The
+            <a href="https://github.com/victorjayeoba/unrun">README</a> shows
+            the same without it.
+          </p>
+        </noscript>
+      </div>
+
+      <div id="notebook" hidden>
+        <div class="cell">
+          <div class="prompt">[1]:</div>
+          <details>
+            <summary>def train(rate, grow=1, steps=None): …</summary>
+            <pre class="code" id="model" tabindex="0"></pre>
+          </details>
+        </div>
+        <div class="cell">
+          <div class="prompt" id="training-prompt">[*]:</div>
+          <div>
+            <pre class="code" id="training-code"></pre>
+            <pre class="shown last-lines" id="training-shown"></pre>
+            <figure>
+              <svg id="chart" role="img" aria-label="The loss over time"></svg>
+              <figcaption class="soft">
+                The loss that the cell printed. Each circle is a snapshot that
+                unrun took as the cell ran.
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="text part">
+          <h2 id="back-title">How far back do you want to go?</h2>
+          <p class="soft">
+            Each button is a notebook of its own, with the same code and the
+            same random numbers.
+          </p>
+          <div
+            class="choices"
+            id="back"
+            role="group"
+            aria-labelledby="back-title"
+          ></div>
+        </div>
+        <div id="back-cells" aria-live="polite"></div>
+
+        <div class="text part">
+          <h2 id="break-title">Now break something else</h2>
+          <p>
+            unrun takes back the whole machine, so files and a dead kernel come
+            back too.
+          </p>
+          <div
+            class="choices"
+            id="break"
+            role="group"
+            aria-labelledby="break-title"
+          >
+            <button type="button" data-take="file">
+              Delete the saved model
+            </button>
+            <button type="button" data-take="kernel">Kill the kernel</button>
+            <button type="button" data-take="variable">Ruin the weights</button>
+          </div>
+        </div>
+        <div id="break-cells" aria-live="polite"></div>
+      </div>
+    </main>
+
+    <footer>
+      <p>
+        <a href="https://github.com/victorjayeoba/unrun#run-it"
+          >Run it on your own server</a
+        >, read
+        <a href="https://github.com/victorjayeoba/unrun#how-it-works"
+          >how it works</a
+        >, or see
+        <a
+          href="https://github.com/victorjayeoba/unrun#1000-rewinds-into-a-cell"
+          >1,000 rewinds counted</a
+        >.
+      </p>
+      <p class="soft">
+        Made for the virtax holiday hackathon by Victor Jayeoba.
+      </p>
+    </footer>
+
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // The longest that any cell is waited for here, in seconds.
+      const LONGEST = 1.5;
+      const TRAINING = 6;
+      let recording, view;
+
+      const textOf = (cell) => cell.shown.map(([, , text]) => text).join("");
+      const took = (cell) => cell.ended - cell.at;
+
+      function pause(seconds) {
+        return new Promise((done) =>
+          setTimeout(done, quiet ? 0 : seconds * 1000),
+        );
+      }
+
+      /** Calls draw with 0 to 1 for so many seconds, until another button is pressed. */
+      function animate(seconds, playing, draw) {
+        if (quiet) return draw(1);
+        return new Promise((done) => {
+          const began = performance.now();
+          const next = (now) => {
+            const part = Math.min(1, (now - began) / 1000 / seconds);
+            if (!playing()) return done();
+            draw(part);
+            part < 1 ? requestAnimationFrame(next) : done();
+          };
+          requestAnimationFrame(next);
+        });
+      }
+
+      /** What a cell printed, as [seconds since it began, loss]. */
+      function losses(cell) {
+        return cell.shown.flatMap(([at, , text]) =>
+          [...text.matchAll(/loss (\S+)/g)].map(([, loss]) => [
+            at - cell.at,
+            Number(loss),
+          ]),
+        );
+      }
+
+      /** One notebook of the first part, ready to be drawn. */
+      function openTake(take) {
+        const [, training, undo, state, goingOn] = take.cells;
+        const now = undo.at - training.at;
+        const said = Number(textOf(undo).match(/(\d+) s earlier/)[1]);
+        const snapshots = take.snapshots.map((at) => at - training.at);
+        const distance = (at) => Math.abs(now - at - said);
+        const goal = snapshots.reduce((a, b) =>
+          distance(b) < distance(a) ? b : a,
+        );
+        const first = losses(training).filter(([at]) => at <= now);
+        const second = losses(goingOn).map(([at, loss]) => [goal + at, loss]);
+        return {
+          training,
+          undo,
+          state,
+          goingOn,
+          now,
+          snapshots,
+          goal,
+          first,
+          second,
+          gone: first.find(([, loss]) => Number.isNaN(loss))?.[0] ?? now,
+          end: Math.max(now, goal + took(goingOn)),
+          // What is drawn: up to when, back to when, and up to when after that.
+          upTo: now,
+          cut: null,
+          upToAgain: 0,
+        };
+      }
+
+      function draw() {
+        const chart = byId("chart");
+        const { width, height } = chart.getBoundingClientRect();
+        const left = 40,
+          bottom = height - 26,
+          top = 8;
+        const values = [...view.first, ...view.second].map(([, loss]) => loss);
+        const real = values.filter((loss) => loss > 0 && loss < 10);
+        const low = Math.floor(Math.log10(Math.min(...real)));
+        const x = (at) => left + ((width - left - 6) * at) / view.end;
+        const y = (loss) => {
+          const part = (Math.log10(loss) - low) / (1 - low);
+          return bottom - (bottom - top) * part;
+        };
+        const parts = [];
+        const add = (name, attributes, text) => {
+          const part = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            name,
+          );
+          for (const key in attributes) part.setAttribute(key, attributes[key]);
+          if (text !== undefined) part.textContent = text;
+          parts.push(part);
+        };
+        const line = (points, colour, wide) => {
+          const seen = points.filter(([, loss]) => !Number.isNaN(loss));
+          if (seen.length < 2) return;
+          add("polyline", {
+            points: seen.map(([at, loss]) => `${x(at)},${y(loss)}`).join(" "),
+            fill: "none",
+            stroke: colour,
+            "stroke-width": wide,
+            "stroke-linejoin": "round",
+          });
+        };
+
+        for (let power = low; power <= 1; power++) {
+          const at = y(10 ** power);
+          add("line", {
+            x1: left,
+            x2: width - 6,
+            y1: at,
+            y2: at,
+            stroke: "#ececec",
+          });
+          const label = String(Number((10 ** power).toFixed(4)));
+          add(
+            "text",
+            { x: left - 8, y: at + 4, "text-anchor": "end", fill: "#646464" },
+            label,
+          );
+        }
+        const every = view.end > 90 ? 30 : view.end > 45 ? 20 : 10;
+        for (let at = 0; at <= view.end; at += every)
+          add(
+            "text",
+            {
+              x: x(at),
+              y: height - 4,
+              "text-anchor": !at
+                ? "start"
+                : at > view.end * 0.97
+                  ? "end"
+                  : "middle",
+              fill: "#646464",
+            },
+            `${at} s`,
+          );
+
+        const { upTo, cut, gone, goal } = view;
+        const kept = cut ?? upTo;
+        if (upTo > gone) {
+          const lost = cut !== null && cut <= gone;
+          add("rect", {
+            x: x(gone),
+            y: top,
+            width: x(upTo) - x(gone),
+            height: bottom - top,
+            fill: lost ? "#f3f3f3" : "#fae9e8",
+          });
+          if (x(upTo) - x(gone) > 40)
+            add(
+              "text",
+              {
+                x: (x(gone) + x(upTo)) / 2,
+                y: top + 20,
+                "text-anchor": "middle",
+                fill: lost ? "#646464" : "#b3261e",
+                "font-weight": 600,
+              },
+              "loss nan",
+            );
+        }
+        line(
+          view.first.filter(([at]) => at <= upTo && at >= kept - 1),
+          "#c6c6c6",
+          2,
+        );
+        line(
+          view.first.filter(([at]) => at <= kept),
+          "#202020",
+          2,
+        );
+        line(
+          view.second.filter(([at]) => at <= goal + view.upToAgain),
+          "#0b62b8",
+          3,
+        );
+        add("line", {
+          x1: left,
+          x2: width - 6,
+          y1: bottom,
+          y2: bottom,
+          stroke: "#8a8a8a",
+        });
+        if (cut === goal)
+          add("line", {
+            x1: x(goal),
+            x2: x(goal),
+            y1: top,
+            y2: bottom,
+            stroke: "#0b62b8",
+          });
+        for (const at of view.snapshots.filter((at) => at <= upTo)) {
+          const chosen = cut === goal && at === goal;
+          add("circle", {
+            cx: x(at),
+            cy: bottom,
+            r: 5,
+            "stroke-width": 2,
+            fill: chosen ? "#0b62b8" : "#fff",
+            stroke: chosen ? "#0b62b8" : at > kept ? "#c6c6c6" : "#202020",
+          });
+        }
+        chart.replaceChildren(...parts);
+      }
+
+      /** What the training cell shows at that second, and the lines of it that fit. */
+      function showTraining(upTo, ended) {
+        const { training } = view;
+        const until = training.shown.filter(
+          ([at, kind]) => kind !== "error" && at - training.at <= upTo,
+        );
+        const lines = until
+          .map(([, , text]) => text)
+          .join("")
+          .trimEnd()
+          .split("\n");
+        const shown = byId("training-shown");
+        shown.replaceChildren(lines.slice(ended ? -2 : -3).join("\n"));
+        byId("training-prompt").textContent = ended
+          ? `[${training.number}]:`
+          : "[*]:";
+        if (!ended) return;
+        const error = document.createElement("span");
+        error.className = "error";
+        error.textContent = textOf({
+          shown: training.shown.filter(([, kind]) => kind === "error"),
+        });
+        shown.append(error);
+      }
+
+      async function playTraining(playing) {
+        await animate(TRAINING, playing, (part) => {
+          view.upTo = part === 1 ? view.now : view.now * part;
+          showTraining(view.upTo, false);
+          draw();
+        });
+        if (!playing()) return;
+        byId("story").textContent =
+          `The loss has been nan for ${recording.away} seconds, and there is no checkpoint.`;
+      }
+
+      /** Adds a cell, waits for it as long as it took or a little less, and shows what it said. */
+      async function playCell(cell, place, playing) {
+        const box = document.createElement("div");
+        box.className = "cell";
+        const [prompt, body, code, shown, time] = [
+          "div",
+          "div",
+          "pre",
+          "pre",
+          "p",
+        ].map((name) => document.createElement(name));
+        prompt.className = "prompt";
+        prompt.textContent = "[*]:";
+        code.className = "code";
+        code.textContent = cell.code;
+        body.append(code);
+        box.append(prompt, body);
+        place.append(box);
+        await pause(Math.min(took(cell), LONGEST));
+        if (!playing()) return;
+        // unrun answers its commands itself, and Jupyter gives those no number.
+        prompt.textContent = cell.number ? `[${cell.number}]:` : "[ ]:";
+        shown.className = cell.shown.some(([, kind]) => kind === "error")
+          ? "shown error"
+          : "shown";
+        const lines = textOf(cell).trim().split("\n");
+        shown.textContent = lines.slice(-4).join("\n");
+        time.className = "took";
+        const seconds = took(cell).toFixed(took(cell) < 10 ? 1 : 0);
+        time.textContent = `${seconds} s${shown.textContent ? "" : ", no output"}`;
+        body.append(shown, time);
+        await pause(0.5);
+      }
+
+      function verdict(text, place) {
+        const said = document.createElement("p");
+        said.className = "verdict";
+        said.textContent = text;
+        place.append(said);
+      }
+
+      let turn = 0;
+      const turns = {};
+      /** Presses the button. What it returns is true until one of its group is pressed. */
+      function press(button) {
+        const group = button.parentElement;
+        for (const other of group.children)
+          other.setAttribute("aria-pressed", other === button);
+        const mine = (turns[group.id] = ++turn);
+        return () => turns[group.id] === mine;
+      }
+
+      async function goBack(button) {
+        const playing = press(button);
+        const place = byId("back-cells");
+        place.replaceChildren();
+        view = openTake(recording.back[button.dataset.take]);
+        showTraining(view.now, false);
+        draw();
+        await playCell(view.undo, place, playing);
+        if (!playing()) return;
+        showTraining(view.now, true);
+        await animate(0.7, playing, (part) => {
+          view.cut =
+            part === 1 ? view.goal : view.now - (view.now - view.goal) * part;
+          draw();
+        });
+        if (!playing()) return;
+        await playCell(view.state, place, playing);
+        if (!playing()) return;
+        animate(2, playing, (part) => {
+          view.upToAgain = took(view.goingOn) * part;
+          draw();
+        });
+        await playCell(view.goingOn, place, playing);
+        if (!playing()) return;
+        const [, step, loss] = textOf(view.state).match(/(\d+), (.+)\)/);
+        // A loss that is not nan yet can be too large to come down again.
+        const learns = view.second.at(-1)[1] < 1;
+        verdict(
+          !learns
+            ? `Not far enough: the loss was already ${loss} at that moment. Go back further.`
+            : `Back at step ${step}, inside the loop, with the weights of that moment. Training goes on from there.`,
+          place,
+        );
+      }
+
+      async function breakIt(button) {
+        const playing = press(button);
+        const place = byId("break-cells");
+        place.replaceChildren();
+        // The first two make the model, as above.
+        for (const cell of recording.break[button.dataset.take].cells.slice(
+          2,
+        )) {
+          await playCell(cell, place, playing);
+          if (!playing()) return;
+        }
+        verdict("The same as before.", place);
+      }
+
+      async function open() {
+        const answer = await fetch("recording.json");
+        if (!answer.ok) throw new Error(`recording.json: ${answer.status}`);
+        recording = await answer.json();
+        byId("run").href = recording.host.run;
+        // The further back, the further left, as in the chart.
+        for (const seconds of Object.keys(recording.back).reverse()) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.take = seconds;
+          button.textContent = `${seconds} seconds`;
+          byId("back").append(button);
+        }
+        byId("back").onclick = ({ target }) =>
+          target.dataset.take && goBack(target);
+        byId("break").onclick = ({ target }) =>
+          target.dataset.take && breakIt(target);
+        view = openTake(recording.back[20]);
+        byId("model").textContent = recording.back[20].cells[0].code;
+        byId("training-code").textContent = view.training.code;
+        byId("notebook").hidden = false;
+        new ResizeObserver(draw).observe(byId("chart"));
+        await playTraining(() => !turns.back);
+      }
+
+      open().catch((error) => {
+        byId("story").textContent =
+          `The recording did not load (${error.message}). Reload the page, or read the README on GitHub.`;
+      });
+    </script>
+  </body>
+</html>

@@ -7,6 +7,8 @@
 The kernel runs in a [virtax](https://github.com/boxd-sh/virtax) machine, and every cell leaves a snapshot of its memory and its disk.<br/>
 `%unrun` takes back the last cell. `%unrun 30s` goes back into a training loop, to before the loss turned into `nan`.
 
+**[Try it in your browser](https://victorjayeoba.github.io/unrun/)**: break a training loop, choose how far to go back, and see what a real virtax machine answered. It is a recording, so there is nothing to install.
+
 [![live tests](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml/badge.svg?branch=main)](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml)
 [![virtax](https://img.shields.io/badge/virtax-0.1.26-2D2D2D?style=flat-square)](https://github.com/boxd-sh/virtax)
 
@@ -263,6 +265,7 @@ virtax's developers confirmed all three reports. The fix for the kernel that sta
 - **On real virtax:** 41 tests in eight suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, kill kernels, restart virtax's control plane, fill the pool, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
 - **This page:** [one more suite](tests/live/test_readme.py) runs the commands under "On a fresh server" as they are written here, on a GitHub runner without virtax and without package lists, and then undoes a cell in JupyterLab.
 - **Without virtax:** 257 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
+- **The page to try:** [a test in Chrome](tests/page/test_page.py) presses every button, at the size of a desktop and of a phone, and compares what the page shows with [the recording](docs/recording.json).
 
 ```bash
 uv sync
@@ -280,6 +283,7 @@ unrun/wire.py          Jupyter's messages, signed
 unrun/provisioner.py   how Jupyter starts and stops all of this
 spikes/                the experiments behind the decisions
 bench/                 the measurements above
+docs/index.html        the page to try in the browser
 ```
 
 ## Licence

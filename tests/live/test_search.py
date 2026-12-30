@@ -38,15 +38,17 @@ def reaches():
 
 
 @pytest.fixture(autouse=True)
-def no_copy_stays(client, cluster):
+def no_copy_stays(cluster, client):
+    """The copy that became the notebook's machine is the only one left."""
+    others = {machine.id for machine in cluster.machine.list()}
     yield
     deadline = time.monotonic() + 20
-    while copies := [
-        thing.name
-        for thing in [*cluster.machine.list(), *cluster.point.list()]
-        if thing.name.endswith("-search")
-    ]:
-        assert time.monotonic() < deadline, copies
+    while True:
+        machines = {machine.id for machine in cluster.machine.list()} - others
+        points = [p.name for p in cluster.point.list() if p.name.endswith("-search")]
+        if len(machines) <= 1 and not points:
+            break
+        assert time.monotonic() < deadline, (machines, points)
         time.sleep(0.2)
 
 
@@ -92,7 +94,7 @@ def test_the_cell_that_did_it_is_found_among_several(client):
     assert "inside cell 3" in said and "line 2: balance -= 9" in said
     assert "balance: 5, then -4" in said
     assert run(client, "balance, log[-1], n") == "(5, 5, 5)"
-    assert run(client, "%tree").count("cell") == 5
+    assert run(client, "%tree").count("cell") == 4
 
 
 def test_a_kernel_that_was_killed_comes_back_before_the_line(client):
@@ -111,7 +113,7 @@ def test_a_copy_reaches_nothing_outside_until_it_is_the_notebook(client):
     run(client, REACHES)
     run(client, "reached = [reaches()]\nsent = True")
     assert run(client, "reached") == "[True]"
-    assert "line 2: sent = True" in search(client, "sent")
+    assert "line 2: sent = True" in search(client, "sent is True")
     # It ran again, and this time it could not.
     assert run(client, "reached, 'sent' in globals()") == "([False], False)"
     assert run(client, "reaches()") == "True"

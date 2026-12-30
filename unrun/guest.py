@@ -293,6 +293,9 @@ class Guest:
         await self._stop(*request)
 
     def _end(self, result) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            # A subshell, which no stop reaches.
+            return self._clear_up(result)
         # A stop has nothing left to stop. In the middle of this it would leave the watch
         # on, which would end the next cell.
         stop = signal.signal(signal.SIGINT, signal.SIG_IGN)

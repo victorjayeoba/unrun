@@ -517,6 +517,23 @@ def test_a_stop_just_after_the_cell_leaves_the_next_one_alone(kernel):
     assert run(client, "n") == "1"
 
 
+def test_a_cell_in_a_subshell_ends_without_a_complaint(kernel):
+    client = kernel()
+    run(client, "a = 1")
+    client.control_channel.send(client.session.msg("create_subshell_request", {}))
+    made = client.get_control_msg(timeout=10)["content"]
+    request = client.session.msg("execute_request", {"code": "print(a)"})
+    request["header"]["subshell_id"] = made["subshell_id"]
+    client.shell_channel.send(request)
+    said = ""
+    while (msg := client.get_iopub_msg(timeout=10))["content"] != {
+        "execution_state": "idle"
+    } or msg["parent_header"]["msg_id"] != request["header"]["msg_id"]:
+        if msg["msg_type"] == "stream":
+            said += msg["content"]["text"]
+    assert said == "1\n"
+
+
 def test_code_that_catches_all_errors_is_stopped_too(kernel):
     code = "n = 0\nwhile n < 50:\n    try:\n        n += 1\n    except:\n        pass"
     found, _, stopped = found_and_stopped(kernel, "n > 10", code)

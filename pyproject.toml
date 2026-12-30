@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = ["jupyter_client==8.*", "virtax==0.1.27"]
 
 [dependency-groups]
-dev = ["ipykernel", "pytest", "pytest-xdist"]
+dev = ["ipykernel", "numpy", "pytest", "pytest-xdist"]
 lab = ["jupyterlab", "playwright"]
 
 [project.entry-points."jupyter_client.kernel_provisioners"]

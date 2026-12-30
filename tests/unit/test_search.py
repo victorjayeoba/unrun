@@ -197,6 +197,17 @@ def test_code_that_does_not_repeat_itself_is_told_apart(client):
     assert run(client, "n") == "5"
 
 
+def test_what_waits_for_the_network_in_a_copy_may_take_longer(client, tmp_path):
+    """There it fails, and often only after a while."""
+    run(client, f"import os, time; ran = {str(tmp_path / 'ran')!r}")
+    code = (
+        "if os.path.exists(ran):\n    time.sleep(4)\n"
+        "open(ran, 'w').close()\nsent = True"
+    )
+    run(client, code)
+    assert "line 4: sent = True" in run(client, "%unrun sent is True", 30)
+
+
 def test_the_stop_button_ends_the_search(client, fake):
     run(client, "n = 0")
     cell = start(client, FOREVER)

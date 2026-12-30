@@ -21,6 +21,9 @@ SIDE_BY_SIDE = 3
 LOOK_EVERY, LOOK_AGAIN = 0.1, 0.01
 # Seconds without an answer after which a copy is asked again, if it is alive.
 ASK_AGAIN = 5
+# Seconds that a copy may take longer than the notebook did. It has no network, and what
+# asks for it waits before it fails.
+NO_NETWORK = 30
 # Seconds that all of it may take.
 SEARCH_LIMIT = 600
 
@@ -228,7 +231,7 @@ class Search:
                     if over and should is not None and should != bool(said["true"]):
                         raise self._differs()
                     return found
-                if over or said["ran"] > stretch.seconds * 5 + 2:
+                if over or said["ran"] > stretch.seconds * 5 + NO_NETWORK:
                     raise self._differs()
             await asyncio.sleep(LOOK_AGAIN if stretch.died else LOOK_EVERY)
 

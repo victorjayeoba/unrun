@@ -87,10 +87,10 @@ def mistake(said, seed, rounds, asked, limit):
     return None
 
 
-def wait_for_output(client, cell):
+def wait_for_output(client, cell, timeout=60):
     """What is there of earlier cells is passed over."""
     while True:
-        msg = client.get_iopub_msg(timeout=60)
+        msg = client.get_iopub_msg(timeout=timeout)
         if msg["msg_type"] == "stream" and msg["parent_header"]["msg_id"] == cell:
             return
 

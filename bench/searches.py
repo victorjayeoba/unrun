@@ -95,6 +95,8 @@ for step in range(len(plan)):
         "line 5: loss = plan[step] + chain % 5",
     ),
 }
+# The longest training takes two minutes on the slowest server.
+LONGEST = 180
 # How the cell ends, and how often.
 ENDS = {
     "ended": ("pass", 35),
@@ -133,7 +135,7 @@ def answer(plan: list[int], seed: int, shape: str) -> list[int]:
 def found_while_it_runs(client, cell: str, ask: str) -> str:
     """What the search says, once it has ended the cell."""
     undo, said = start(client, ask), ""
-    assert reply_for(client, cell, 180)["ename"] == "Rewound"
+    assert reply_for(client, cell, 2 * LONGEST)["ename"] == "Rewound"
     assert reply_for(client, undo, 60)["status"] == "ok"
     while True:
         msg = client.get_iopub_msg(timeout=60)
@@ -166,16 +168,16 @@ def search(client, shape: str, end: str, seed: int, chance: random.Random) -> di
     cell = start(client, code.format(end=ENDS[end][0].format(last=last)))
     ask = f"%unrun {condition}"
     if end == "still ran":
-        wait_for_output(client, cell)
+        wait_for_output(client, cell, LONGEST)
         took, said = seconds(found_while_it_runs, client, cell, ask)
     else:
         if end == "was stopped":
-            wait_for_output(client, cell)
+            wait_for_output(client, cell, LONGEST)
             client.control_channel.send(client.session.msg("interrupt_request", {}))
-        reply_for(client, cell, 90)
+        reply_for(client, cell, LONGEST)
         if end == "ended" and chance.random() < 0.5:
             run(client, "len(seen)")
-        took, said = seconds(run, client, ask, 180)
+        took, said = seconds(run, client, ask, 2 * LONGEST)
     if "inside cell" not in said:
         raise AssertionError(said)
     right = answer(plan[: last + 1], seed, shape)

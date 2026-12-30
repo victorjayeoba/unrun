@@ -20,6 +20,9 @@ jobs:
       - run: python3 -m venv .venv
       - run: .venv/bin/pip install -q -e . --group dev
       - run: .venv/bin/pytest -v -n 3
+        env:
+          # A training in one test should leave processors for the others.
+          OPENBLAS_NUM_THREADS: 1
       - run: python3 bench/table.py --check
 
   page:
@@ -37,7 +40,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [branch, control, lab, midcell, readme, room, search, sleep, undo, vm]
+        tests:
+          [branch, control, lab, midcell, readme, room, search, sleep, undo, vm]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun

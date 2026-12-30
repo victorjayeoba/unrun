@@ -37,7 +37,7 @@ It works by doing the same again. unrun starts copies of the machine from its sn
 - The condition is Python, with the names of your notebook: `loss != loss` finds `nan`, and so does `not loss < 10`. A name alone, like `%unrun broken`, is taken for a typing mistake. Write `broken is True`.
 - Inside a function its own variables count, as in Python. Lines of installed packages are not judged, and neither are other threads.
 - When it became true several times, the last one counts. A loss that starts at 600, falls, and then breaks is found where it breaks.
-- It takes about as long as the stretch that has to run again: 10 seconds or less for the last minute of a long cell, up to a minute for the ten before it, and up to ten for what is older. After 10 minutes it gives up. The stop button ends it at once. Python that runs many short lines goes many times slower while each of them is judged.
+- It takes about as long as the stretch that has to run again, and longer when the copies share the processors with your notebook. On a server with 4 CPUs, trainings of 42 to 78 seconds took 37 to 88 seconds to search. After 10 minutes it gives up. The stop button ends it at once. Python that runs many short lines goes many times slower while each of them is judged.
 - A line is the smallest step. In `while True: a = f(a); b = g(a)` the whole loop is one.
 
 What it cannot do:

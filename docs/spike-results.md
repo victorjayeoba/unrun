@@ -1,10 +1,10 @@
 # What virtax points can do for a live Python kernel
 
-Measured to decide what to build: s1 to s10 on 28 December 2026, before any of unrun was written, the rest on 29 December. s1 to s14 ran on virtax 0.1.25. From s15 on each section names its version, because 0.1.26 came out in between.
+Measured to decide what to build: s1 to s10 on 28 December 2026, before any of unrun was written, s11 to s22 on 29 December and s23 on 30 December. s1 to s14 ran on virtax 0.1.25. From s15 on each section names its version, because 0.1.26 and 0.1.27 came out in between.
 
 **Host:** free GitHub-hosted `ubuntu-26.04` runners, 4 vCPU and 15 GiB of memory, kernel 7.0, virtax installed on one node. The runners are virtual machines themselves, so every number is nested. Each test had a fresh runner, some AMD EPYC and some Intel Xeon, so compare numbers inside a table and not between tables. Every test ran once unless a row says otherwise.
 
-The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880), [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112), [s13 and s14](https://github.com/victorjayeoba/unrun/actions/runs/52500828448), s15 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52515530499), [2](https://github.com/victorjayeoba/unrun/actions/runs/52517022162), [3](https://github.com/victorjayeoba/unrun/actions/runs/52517034218)) and on 0.1.26 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52518938311), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521044118), [3](https://github.com/victorjayeoba/unrun/actions/runs/52521051166), [4](https://github.com/victorjayeoba/unrun/actions/runs/52521057836)), s16 on [0.1.25](https://github.com/victorjayeoba/unrun/actions/runs/52522695295) and [0.1.26](https://github.com/victorjayeoba/unrun/actions/runs/52522688943), [s17](https://github.com/victorjayeoba/unrun/actions/runs/52520479996), s18 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52521727539), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521733454)), [s19](https://github.com/victorjayeoba/unrun/actions/runs/52521972350), s20 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523940645), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523952398)), s21 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523946807), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523958305)) and on 0.1.26 (the two of s20), and s22 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52525301488), [2](https://github.com/victorjayeoba/unrun/actions/runs/52525307102)).
+The runs: [s1 to s7](https://github.com/victorjayeoba/unrun/actions/runs/52339373904), and later ones for [s2](https://github.com/victorjayeoba/unrun/actions/runs/52341208868), [s4 and s5b](https://github.com/victorjayeoba/unrun/actions/runs/52341503310), [s5a](https://github.com/victorjayeoba/unrun/actions/runs/52340567585), [s8](https://github.com/victorjayeoba/unrun/actions/runs/52340833180), [s9](https://github.com/victorjayeoba/unrun/actions/runs/52342037447), [s10](https://github.com/victorjayeoba/unrun/actions/runs/52342372783), [s11](https://github.com/victorjayeoba/unrun/actions/runs/52476698880), [s12](https://github.com/victorjayeoba/unrun/actions/runs/52477527112), [s13 and s14](https://github.com/victorjayeoba/unrun/actions/runs/52500828448), s15 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52515530499), [2](https://github.com/victorjayeoba/unrun/actions/runs/52517022162), [3](https://github.com/victorjayeoba/unrun/actions/runs/52517034218)) and on 0.1.26 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52518938311), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521044118), [3](https://github.com/victorjayeoba/unrun/actions/runs/52521051166), [4](https://github.com/victorjayeoba/unrun/actions/runs/52521057836)), s16 on [0.1.25](https://github.com/victorjayeoba/unrun/actions/runs/52522695295) and [0.1.26](https://github.com/victorjayeoba/unrun/actions/runs/52522688943), [s17](https://github.com/victorjayeoba/unrun/actions/runs/52520479996), s18 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52521727539), [2](https://github.com/victorjayeoba/unrun/actions/runs/52521733454)), [s19](https://github.com/victorjayeoba/unrun/actions/runs/52521972350), s20 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523940645), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523952398)), s21 on 0.1.25 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52523946807), [2](https://github.com/victorjayeoba/unrun/actions/runs/52523958305)) and on 0.1.26 (the two of s20), s22 ([1](https://github.com/victorjayeoba/unrun/actions/runs/52525301488), [2](https://github.com/victorjayeoba/unrun/actions/runs/52525307102)), and [s23](https://github.com/victorjayeoba/unrun/actions/runs/52729333754).
 
 To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.py s3` on a host that has virtax.
 
@@ -20,7 +20,7 @@ To repeat them: start the `spikes` workflow by hand, or run `python spikes/run.p
 | How many points to keep? | 20 per branch, and all but the state of now go when points hold half of the memory | s7: 89 were held at once and the oldest still started. What ran out was room in the pool. s14: removing only the older ones frees nothing |
 | Are branches cheap? | Yes | s2: five more kernels on the same 2 GiB cost 255 MiB together |
 | Where does IPython keep its history? | In memory | s19: on the disk it cost about 155 MiB of the pool for every cell, and removing the points did not give that back |
-| Which version of virtax? | 0.1.26 | s16 and s21: the stall of 1 to 4 s that every 30th small cell had is gone, and reading and rewriting are faster. Making much new data is slower, and the README says so |
+| Which version of virtax? | 0.1.27, and 0.1.26 before it | 0.1.27 fixed the stall that s16 found, and all our tests pass on it. s16 and s21, for 0.1.26: the stall of 1 to 4 s that every 30th small cell had is gone, and reading and rewriting are faster. Making much new data is slower, and the README says so |
 | What when the pool is full? | Take no snapshot, and say so | s16: virtax holds the machine still until there is room, and unrun took its kernel for dead |
 | How do we ask whether a kernel is there? | With IPython's tip of the day turned off | s22: each question drew one of the user's random numbers |
 | What becomes of a branch that is left? | Its last point stays, its machine goes | s13: coming back takes as long as waking a hibernated machine, and leaving is faster |
@@ -320,6 +320,54 @@ A kernel with `random.seed(0)`, a point, and three machines from it, on 0.1.26 i
 It was not the restore. unrun asks a kernel with `kernel_info_request` whether it is there, the answer has IPython's banner in it, and the banner ends in a tip that IPython picks with `random.choice`. JupyterLab asks the same when it connects. In a plain kernel on a Mac, one request turns the next number after `random.seed(0); random.random()` from 0.758 into 0.040.
 
 unrun asks before every snapshot inside a cell too, so a long simulation with a fixed seed would have given another result than without unrun. The kernel now starts with `--InteractiveShell.enable_tip=False`.
+
+## s23: back to the line
+
+A training loop with numpy breaks at step 251: its loss goes over 10. A point is taken 0.4 to 1.75 s after it began. Then two machines start from that point, without a network. The first judges `loss > 10` before every line and says after how many lines it was true. The second runs one line less and stops. On virtax 0.1.27, ten times on each of two servers.
+
+| | Intel Xeon 6973P-C | AMD EPYC 7763 |
+|---|---|---|
+| Stopped at step 250, with every digit of its loss | 10 of 10 | 10 of 10 |
+| Both copies went the same way through the code | 10 of 10 | 10 of 10 |
+| Lines until it was found | 1,666 to 2,184 | 1,984 to 2,254 |
+| A copy starts and is held at a line, median | 0.67 s | 0.62 s |
+| The first copy runs until the line is found, median | 7.5 s | 15.8 s |
+| The second runs to the line before it, median | 6.3 s | 14.3 s |
+| Giving the second its network back | 0.01 s at most | 0.01 s at most |
+
+No copy reached an address outside while it was cut off, and every one did after it was let out.
+
+So the search works, and its price is the time that the code needs once more. unrun runs several copies at once, each from another point, so that a long training is not run again from its start.
+
+## What the count of 200 searches found
+
+[bench/searches.py](../bench/searches.py) asks for the line 200 times, on ten servers. After the first round we made it harder, with a training that keeps the processors busy and cells that are stopped. From the second round on the 200 programs are the same.
+
+| Round | Right | What was wrong |
+|---|---|---|
+| [1](https://github.com/victorjayeoba/unrun/actions/runs/52738680980) | 57 | The helper in the kernel took the second search for the same condition for a repeat of the first, so it never began, and the searches after it in that notebook failed too |
+| [2](https://github.com/victorjayeoba/unrun/actions/runs/52746568278) | 186 | See below |
+| [3](https://github.com/victorjayeoba/unrun/actions/runs/52754457677) | 199 | The answer was right, and the cell after it was stopped, as in two of the second round |
+| [4](https://github.com/victorjayeoba/unrun/actions/runs/52759854877) | 197 | The same once more, for what we had taken for its cause was not it. And two copies did not know the place where the notebook was stopped |
+| [5](https://github.com/victorjayeoba/unrun/actions/runs/52770536734) | 194 | Two notebooks got the slowest kind of server, where a training took longer than our script waited. That made five of the six. In the sixth the kernel had died and unrun had refused the next cell, but then searched that one, and named a line that never ran |
+| [6](https://github.com/victorjayeoba/unrun/actions/runs/52776546727) | 199 | The cell after a right answer was stopped again. We had made what unrun does after a cell safe from a stop, but not the moment before it. This time we sent a stop at each line that runs between two cells: 14 of them left the search switched on. Now the next cell switches it off, and none does |
+| [7](https://github.com/victorjayeoba/unrun/actions/runs/52785690921) | 200 | Nothing |
+
+The same 200 programs in each round show whether a bug is fixed, but not whether we only fixed what those programs do. So the code of the seventh round also searched [200 programs that it had never seen](https://github.com/victorjayeoba/unrun/actions/runs/52789090433), with the seeds 41 to 50. All 200 were right.
+
+The 14 of the second round:
+
+| Misses | Why | Now |
+|---|---|---|
+| 5 | A copy went on a little after the end of its stretch, and the kernel died there as it had the first time. The searches after two of them had no kernel | A copy may die there |
+| 3 | The value changed between the end of a stretch and the moment unrun looked | What was true counts from the end itself |
+| 3 | Reading a running cell takes a moment, and the program had gone on in the middle of it | It is read until two readings say the same |
+| 2 | The first error in a kernel takes a second to write. unrun took the cell for one that had not heard the stop and sent another. When that came while unrun was clearing up after the cell, the watch of the search stayed on and stopped the next cell. We understood this only after the fourth round | No stop gets into the clearing up, and unrun waits until a second one has come through |
+| 1 | A function that `namedtuple` makes was taken for the user's | What has no file is a library's |
+
+One of the 14 named a wrong line, and one answered for the cell before, because its own never ran in the dead kernel. In two the answer was right and the cell after it was stopped. The others gave no answer.
+
+The hard part is how to know that a copy has come to the end of its stretch. Time does not say it: three copies share the processors with the notebook, so each is slower than the notebook was. unrun compares places instead. A place is the function, the line, and the numbers and lengths of lists that count up in it, and a copy is at the end when it comes by the place where the next stretch began. The notebook can be stopped anywhere, and the third to the fifth round showed three kinds of place that a copy never came by, because it only looked before each line: inside compiled code such as numpy's, just after a line was done, and on the way into a function. About 5,000 stops at random moments, without virtax, now all fall on places that a copy knows.
 
 ## Why the room comes back late
 

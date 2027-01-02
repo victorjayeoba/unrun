@@ -477,7 +477,7 @@ def test_unrun_sent_before_the_cell_failed_runs(client, fake, tree):
 
 def test_a_point_that_makes_room_is_taken_twice_if_need_be(client, fake, tree):
     reply_for(client, hold_much(client, fake, tree))
-    run(client, "%tree")
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
     fake.fail_next.add("capture")
     assert "missed" not in run(client, "a = 1")
     assert run(client, "%unrun") == "back to before cell 2"

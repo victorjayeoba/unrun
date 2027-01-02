@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import work
@@ -134,7 +135,7 @@ def test_a_real_stop_leaves_what_is_accepted(tmp_path):
 def test_the_time_that_a_snapshot_slept_is_no_work(tmp_path, monkeypatch):
     """Or a cell would be at its end as soon as it is gone back into."""
     clock = iter([10.0, 10.5, 110.5, 111.0])
-    monkeypatch.setattr(work.time, "time", lambda: next(clock))
+    monkeypatch.setattr(work, "time", SimpleNamespace(time=lambda: next(clock)))
     working = work.Work(1, tmp_path / "work.bin")
     for _ in range(4):
         working.step()

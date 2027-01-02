@@ -51,7 +51,6 @@ jobs:
             room,
             search,
             sleep,
-            torch,
             tries,
             undo,
             vm,

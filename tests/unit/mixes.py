@@ -183,17 +183,28 @@ for each in train():
 
 
 class Watch(guest.Watch):
-    """Waits for nobody, and keeps what it would say after so many lines."""
+    """Waits for nobody. It begins after some lines, as in a copy from the middle, and
+    keeps what it would say after so many more."""
 
-    def __init__(self, until: int | None = None, inside=False):
-        self._until = until
-        super().__init__("loss > 10", inside)
+    def __init__(self, skip: int = 0, until: int | None = None):
+        self._skip, self._until = skip, until
+        super().__init__("loss > 10", inside=skip > 0)
+        if skip:
+            sys.monitoring.register_callback(guest.TOOL, guest.LINE, self._pass)
 
     def _wait(self, state):
         self.state = "running"
 
     def _comes_by(self, frame, line):
         return self._lines == self._until
+
+    def _pass(self, code, number):
+        if not guest._is_users(code):
+            return guest.DISABLE
+        self._skip -= self._is_mine()
+        if not self._skip:
+            sys.monitoring.register_callback(guest.TOOL, guest.LINE, self._line)
+        return None
 
 
 class Try(Watch):
@@ -212,26 +223,6 @@ class Try(Watch):
             self.go(self._lines, fix=self._with)
 
 
-class Later:
-    """Begins to watch after so many lines."""
-
-    def __init__(self, lines: int, until: int | None):
-        self._left, self._until, self.watch = lines, until, None
-        sys.monitoring.use_tool_id(guest.TOOL, "later")
-        sys.monitoring.register_callback(guest.TOOL, guest.LINE, self._line)
-        sys.monitoring.set_events(guest.TOOL, guest.LINE)
-
-    def _line(self, code, number):
-        if not guest._is_users(code):
-            return guest.DISABLE
-        if guest.threading.current_thread() is guest.threading.main_thread():
-            self._left -= 1
-            if not self._left:
-                sys.monitoring.free_tool_id(guest.TOOL)
-                self.watch = Watch(self._until, inside=True)
-        return None
-
-
 def run(program, outside: float | None, begin) -> dict:
     names = {"__name__": "__main__"}
     exec(compile(BEFORE, "/before.py", "exec"), names)
@@ -240,8 +231,6 @@ def run(program, outside: float | None, begin) -> dict:
     sys.monitoring.restart_events()
     watch = begin()
     exec(program, names)
-    if isinstance(watch, Later):
-        watch = watch.watch
     watch.end(names)
     said = watch.look()
     return said["met"] or said
@@ -252,11 +241,7 @@ def in_pieces(program, outside, ends: list[int]) -> tuple[int, dict] | None:
     looks, stretches = [], []
     for first, last in itertools.pairwise([0, *ends, None]):
         until = last and last - first
-
-        def begin(first=first, until=until):
-            return Later(first, until) if first else Watch(until)
-
-        said = run(program, outside, begin)
+        said = run(program, outside, lambda here=(first, until): Watch(*here))
         looks.insert(0, SimpleNamespace(result=lambda said=said, at=first: (at, said)))
         stretches.insert(0, SimpleNamespace(frames=None if first else [b"cell"]))
     searched = SimpleNamespace(_looks=looks, _stretches=stretches)

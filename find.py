@@ -2,7 +2,7 @@ import concurrent.futures,gzip,html,json,os,re,subprocess,sys,tempfile,time,urll
 bugs=json.load(open("bugs.json")); codes={}
 for site in {b["site"] for b in bugs}:
     some=[str(b["id"]) for b in bugs if b["site"]==site]
-    with urllib.request.urlopen(f"https://api.stackexchange.com/2.3/questions/{';'.join(some)}?site={site}&pagesize=100&filter=withbody",timeout=30) as r: d=json.loads(gzip.decompress(r.read()))
+    with urllib.request.urlopen(f"https://api.stackexchange.com/2.3/questions/{';'.join(some)}?site={site}&pagesize=100&filter=withbody",timeout=30) as r: d=json.load(r)
     for i in d["items"]:
         codes[i["question_id"]]=max((html.unescape(re.sub(r"<[^>]+>","",x)) for x in re.findall(r"<pre[^>]*><code[^>]*>(.*?)</code></pre>",i["body"],re.S)),key=len)
 SEED="import random\nimport numpy as np\nrandom.seed(0)\nnp.random.seed(0)\n"

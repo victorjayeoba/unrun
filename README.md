@@ -390,6 +390,7 @@ spikes/                the experiments behind the decisions
 bench/                 the measurements above
 docs/design.md         how it works inside, and why like that
 docs/index.html        the page to try in the browser
+docs/scene.js          its rail, ball and blocks, in Three.js
 ```
 
 ## Licence

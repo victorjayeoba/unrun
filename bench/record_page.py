@@ -36,6 +36,15 @@ def train(rate, grow=1, steps=None):
 BACK = (10, 20, 30, 40)
 # How long nobody looks after the loss is gone.
 AWAY = 25
+# What finds the line in a training that is over, and what is run after it.
+FIND = {
+    "line": ("%unrun loss > 10", "step, float(loss)"),
+    "fixes": (
+        "%%try loss > 10\nrate = rate / 2\nrate = rate / 10\ngrow = 1",
+        "%switch try-2",
+        "step, float(loss)",
+    ),
+}
 # A cell that shows something, one that breaks it, and the first once more after an undo.
 BREAK = {
     "file": ('np.save("model.npy", c)\n!ls', "!rm model.npy\n!ls", "!ls"),
@@ -63,9 +72,9 @@ class Take:
         self._cells[cell] = {"code": code, "at": self.now(), "shown": []}
         return cell
 
-    def run(self, code):
+    def run(self, code, seconds=60):
         cell = self.start(code)
-        self.listen(60, cell)
+        self.listen(seconds, cell)
         return "".join(text for _, _, text in self._cells[cell]["shown"]).strip()
 
     def listen(self, seconds, cell=None, word=None):
@@ -87,6 +96,8 @@ class Take:
                     text = content["text"]
                 case "execute_result":
                     text = content["data"]["text/plain"]
+                case "display_data" | "update_display_data":
+                    text = content["data"]["text/plain"] + "\n"
                 case "error":
                     text = f"{content['ename']}: {content['evalue']}"
                 case "status" if content["execution_state"] == "idle":
@@ -126,6 +137,19 @@ def go_back(seconds):
         return take.kept()
 
 
+def find(ask, *after):
+    with notebook() as client:
+        take = Take(client)
+        assert take.run(MODEL) == ""
+        assert "nan" in take.run("train(rate=0.02, grow=1.002, steps=1800)", 180)
+        print(take.run(ask, 300))
+        *_, state = [take.run(code) for code in after]
+        print(state, flush=True)
+        step, loss = eval(state)
+        assert step <= 1800 and loss < 10
+        return take.kept()
+
+
 def break_and_undo(show, spoil, show_again):
     with notebook() as client:
         take = Take(client)
@@ -141,6 +165,7 @@ def break_and_undo(show, spoil, show_again):
 def main():
     recording = {"host": host(), "away": AWAY}
     recording["back"] = {seconds: go_back(seconds) for seconds in BACK}
+    recording["find"] = {what: find(*FIND[what]) for what in FIND}
     recording["break"] = {what: break_and_undo(*BREAK[what]) for what in BREAK}
     (ROOT / "docs/recording.json").write_text(json.dumps(recording) + "\n")
 

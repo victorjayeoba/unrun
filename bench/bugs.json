@@ -1,5 +1,6 @@
 [
   {
+    "what": "A network that learns XOR",
     "site": "stackoverflow",
     "id": 46494984,
     "sha256": "4776d14d273c40c9e2c8d925d41d969f6a81eee2965975e073c3b700a8b4e6b7",
@@ -13,6 +14,7 @@
     "cause": "The gradient of the loss is wrong"
   },
   {
+    "what": "Linear regression with five weights",
     "site": "stackoverflow",
     "id": 44871904,
     "sha256": "1c959251ff6b0731bc62abbf79fbf1355fd65abc70d891c2e1f37ad6a799b9f5",
@@ -26,6 +28,7 @@
     "cause": "One index is wrong in the gradient, and the learning rate is too high"
   },
   {
+    "what": "A linear model in PyTorch",
     "site": "stackoverflow",
     "id": 63630290,
     "sha256": "4e100bde708573b2e3490deb59d3a89589a6d5b22b254686343abea646651911",
@@ -39,6 +42,7 @@
     "cause": "The learning rate is too high"
   },
   {
+    "what": "A network of one layer",
     "site": "stackoverflow",
     "id": 57962057,
     "sha256": "3c8c142d177a16baef4c33124b7121d6f6c5c3640e5588d43c611617c7ea20e6",
@@ -52,6 +56,7 @@
     "cause": "The sigmoid returns something else than a sigmoid"
   },
   {
+    "what": "A network with a hidden layer",
     "site": "stackoverflow",
     "id": 51467369,
     "sha256": "589a580938756760309ad5cbcf3840340fce22ce90638668b375755c14555650",
@@ -64,6 +69,7 @@
     "cause": "The first weights and the learning rate are too large"
   },
   {
+    "what": "A network with two hidden layers",
     "site": "stackoverflow",
     "id": 63603863,
     "sha256": "3ed169d897d536a00198f1c9c921cfef8706190db32f19b08d2f6599c9fd720a",
@@ -77,6 +83,7 @@
     "cause": "Two guesses, at the sigmoid and at the logarithms"
   },
   {
+    "what": "Polynomials of nine degrees",
     "site": "stackoverflow",
     "id": 53508268,
     "sha256": "a4e575bcf80e987b95fda7a7a70440f1928935ff8ce3dc4f39e261db84b69328",
@@ -90,6 +97,7 @@
     "cause": "The gradient is far larger than the weights"
   },
   {
+    "what": "A line through four points",
     "site": "stackoverflow",
     "id": 56052457,
     "sha256": "6fb0f3fe396e27ea933fb2d44b474bf44ae119dfacdc39cfd35a9e6f03bca3fd",
@@ -103,6 +111,7 @@
     "cause": "The gradient is wrong"
   },
   {
+    "what": "A line through four points, until it converges",
     "site": "stackoverflow",
     "id": 69138582,
     "sha256": "da9ebf8f38ed35de436fc8c016e8979b95ed4ac604893c2ef786747ded09cd44",
@@ -116,6 +125,7 @@
     "cause": "The learning rate is too high"
   },
   {
+    "what": "A line through a parabola",
     "site": "stackoverflow",
     "id": 48579891,
     "sha256": "2b8b1f0921c259f6a1e5bd1e967287a405c9943b52517dd3490d99ccbe2b89be",
@@ -129,6 +139,7 @@
     "cause": "The gradient is not divided by the number of samples, and the inputs are large"
   },
   {
+    "what": "House prices from two inputs",
     "site": "stackoverflow",
     "id": 48497092,
     "sha256": "3d0c5d1ae4e0759f5dac87c0b5e5fd77cd1d969d69c18d81dd30279e4ec29892",
@@ -142,6 +153,7 @@
     "cause": "The inputs are not scaled, so it diverges"
   },
   {
+    "what": "Regression with two inputs",
     "site": "stackoverflow",
     "id": 45912277,
     "sha256": "d7036fe14aa796aa085569be2e10aab481f441a6bd95f3ccf957386445ff6d5c",
@@ -155,6 +167,7 @@
     "cause": "The learning rate is too high"
   },
   {
+    "what": "A parabola in PyTorch",
     "site": "stackoverflow",
     "id": 66143829,
     "sha256": "c33dacb40f87719af3a6acded85b126b6a13d272ff66c79f616d67de2f9767f8",
@@ -167,6 +180,7 @@
     "cause": "The inputs are not scaled"
   },
   {
+    "what": "A polynomial through a sine",
     "site": "stackoverflow",
     "id": 59850930,
     "sha256": "f1c1ac85a727bbf80b80a2f68e42d5e6e2ce51b63be2b601cc29f138dbeba624",
@@ -180,6 +194,7 @@
     "cause": "The learning rate is too high"
   },
   {
+    "what": "Least squares with two inputs",
     "site": "stackoverflow",
     "id": 41150457,
     "sha256": "26f948ff14484833af1b2c15ab4333ea22642c9054d96893af2a29d0fa0fb566",
@@ -192,6 +207,7 @@
     "cause": "The learning rate is too high"
   },
   {
+    "what": "A mixture of gamma distributions",
     "site": "stackoverflow",
     "id": 78536889,
     "sha256": "466d0a3d7878bcabc98631ba72118123130cb0796d9d0da03bc7d600a60d551e",
@@ -204,6 +220,7 @@
     "cause": "The answer mends another program of that question"
   },
   {
+    "what": "A product of random matrices",
     "site": "stackoverflow",
     "id": 72518465,
     "sha256": "131727f0c5228e461b8e9542f0be8808476fb0cf502e246835431a2ed97891e1",
@@ -216,6 +233,7 @@
     "cause": "Some of the random matrices make it grow"
   },
   {
+    "what": "A network for a regression",
     "site": "datascience",
     "id": 49802,
     "sha256": "c5e0a740533ac65834dd46f4a507e5e97dbe1324c5eb9d40d1f07a4041fd9d90",
@@ -228,6 +246,7 @@
     "cause": "Perhaps the shape of the biases"
   },
   {
+    "what": "A line through twenty points",
     "site": "stats",
     "id": 432707,
     "sha256": "973e722ef07056052f792ed776c5a8170d3be9553a5d1873194e3713fc1b9dbc",
@@ -240,6 +259,7 @@
     "cause": "The inputs are not scaled"
   },
   {
+    "what": "Least squares with two learning rates",
     "site": "stats",
     "id": 315664,
     "sha256": "7e1b3f9870f45d0f0d5e40b5f520e1758576a18be880ff9fb8dd7d60e63157f4",

@@ -169,6 +169,38 @@ def _and_unseen(results: Path, name: str, unseen: str) -> list[str]:
     return [*lines, "", f"In programs that no earlier round had seen, {first}"]
 
 
+def bugs(results: Path) -> str:
+    """One row for each program, with the line that it named for both questions."""
+    counted, answers, ran, took = _counted(results / "bugs"), {}, [], []
+    for line in chain(*(lines for _, lines in counted)):
+        which = "1e6" in line["asked"]
+        said = "**wrong**" if line["wrong"] else f"line {line['right']['line']}"
+        answers.setdefault(line["id"], {})[which] = said
+        if "ran" in line:
+            ran.append(line["ran"])
+            took.append(line["took"])
+    times = sum(head["times"] for head, _ in counted)
+    right = sum(not line["wrong"] for _, lines in counted for line in lines)
+    [run] = {head["host"]["run"] for head, _ in counted}
+    lines = [
+        f"**{right} of {times} answers were right**, in [this run]({run}). The programs "
+        f"ran for {_said(min(ran), 's')} to {_said(max(ran), 's')}, half of the answers "
+        f"took less than {_said(statistics.median(took), 's')}, and the slowest "
+        f"{_said(max(took), 's')}.",
+        "",
+        "| Program | Over a million | `nan` or `inf` | The cause, as answered there |",
+        "| --- | --- | --- | --- |",
+    ]
+    for each in json.loads((ROOT / "bench/bugs.json").read_text()):
+        if said := answers.get(each["id"]):
+            site = each["site"].replace("stackoverflow", "stackoverflow.com")
+            site += "" if site.endswith(".com") else ".stackexchange.com"
+            link = f"[{each['what']}](https://{site}/questions/{each['id']})"
+            cells = said.get(True, "never"), said.get(False, "never"), each["cause"]
+            lines.append(f"| {link} | {' | '.join(cells)} |")
+    return "\n".join(lines) + "\n"
+
+
 def tries(results: Path) -> str:
     lines, became = _and_unseen(results, "tries", "unseen-tries"), Counter()
     both = (_counted(results / name) for name in ("tries", "unseen-tries"))
@@ -208,6 +240,7 @@ def _said(value: float, unit: str) -> str:
 
 def fill(page: str, results: Path) -> str:
     parts = (
+        ("bugs", bugs),
         ("searches", searches),
         ("tries", tries),
         ("rewinds", rewinds),

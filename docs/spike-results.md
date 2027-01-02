@@ -422,6 +422,24 @@ Three bugs in one place meant that the idea was wrong and not the details, so we
 
 To repeat this, put `unrun/guest.py` of that commit next to the programs of today. In 2,605 of the 7,551 the answer was the line that called the function instead of the one in it. The others were more wrong than that. So a perfect count says little when all of its programs are of a few shapes.
 
+## What other people's programs showed
+
+All programs so far were ours. So on 2 January 2027 we looked for trainings that had broken for somebody else, in [public questions](../README.md#20-programs-that-broke-for-other-people) on Stack Overflow, Data Science, Cross Validated and Artificial Intelligence. To keep us from picking those that suit unrun, a script did the choosing:
+
+| Step | Left |
+|---|---|
+| Questions that our searches found, for words like "loss nan" or "gradient descent overflow" | 1,770 |
+| The longest code in it is a whole program in Python 3 with a loop, with numpy or PyTorch and only common libraries, needs no file, and the question speaks of `nan`, overflow or something that grows | 69 |
+| When it runs as posted in the Python 3.12 of today, its own numbers go over a million, to infinity or to `nan`, as its variables, its output and numpy's warnings show, and no other error stops it first | 20 |
+
+Most of the 49 do not train anything, work as they were posted, or need a library as it was years ago, like scikit-learn with its Boston house prices. For each of the 20 we wrote down the variable that the question is about, and two conditions: over a million, and `nan` (or infinity, for the one that ends there). Seven of these 40 never come true. The other 33 were [in a commit](https://github.com/victorjayeoba/unrun/commit/2801295) before unrun saw any of the programs, and the first run on virtax is the one that counts.
+
+All 33 answers were right. What else we saw:
+
+- **The line is rarely the mistake.** For 12 of the 20 people say that the learning rate is too high or that the inputs are too large, and unrun names the line where the loss or the weights are computed. The nearest it came is the network with two hidden layers: it names the call of the sigmoid, which has a minus where a plus belongs, and the answer there suspects that function too.
+- **An attribute shows its object.** Asked for `np.isnan(self.w_jk).any()`, unrun names the right line and then says `self: <ArtificialNeuralNetwork object at 0x7f…>` in place of the weights. So for this one answer we compared the line and not the values. It should show what the condition reads.
+- **They are short.** The longest ran for 9.6 seconds. Nothing here says how unrun does in a training of hours.
+
 ## Why the room comes back late
 
 Every point leaves a layer in the memory of its machine, and removing the point leaves the layer. virtax [merges layers](https://github.com/boxd-sh/virtax/blob/v0.1.25/worker/bin/src/work.rs#L9940) that no point needs, but only when a machine has more than eight. Our first test of the budget ran into that: four points filled a quarter of the memory, all four were removed, and the pool stayed as full as it was.

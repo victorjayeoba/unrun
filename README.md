@@ -54,11 +54,12 @@ It can do that because the notebook's kernel runs in a [virtax](https://github.c
 | | Right | Compared with |
 | --- | --- | --- |
 | [Searches for the line](#200-searches-for-the-line), half of them in programs unrun had never seen | 400&nbsp;of&nbsp;400 | The same program run again outside the machine |
+| [Questions about 20 programs that broke for other people](#20-programs-that-broke-for-other-people), from Stack Overflow and its sister sites | 33&nbsp;of&nbsp;33 | Python's own tracer, in the same machine without unrun |
 | [Rewinds into the middle of a cell](#1000-rewinds-into-a-cell) | 1,000&nbsp;of&nbsp;1,000 | The same work done again outside the machine |
 | [Fixes judged by `%%try`](#120-tries-with-three-fixes-each), in 240 tries | 720&nbsp;of&nbsp;720 | A plain Python with that fix written into the program |
 | [Programs made to mislead it](docs/spike-results.md#what-no-count-had-found), without virtax | 16,875&nbsp;of&nbsp;16,875 | The line known to break each |
 
-We wrote these programs ourselves and filled them with random numbers. Nobody else's training is among them yet.
+The 20 programs in the second row are other people's, run as they were posted. They are short, 10 seconds at most. We wrote all the others ourselves and filled them with random numbers, and we have not measured a training of hours.
 
 **What it costs:** a small cell takes about a third of a second longer, and rewriting 500 MiB takes 10 seconds instead of 0.03. Finding the line runs a part of the code again: 26 to 88 seconds in our recordings, for trainings of 42 to 78. A kernel has 2 CPUs, 2 GiB of memory and no GPU for now, and [restarting it deletes its files](#known-limits).
 
@@ -76,7 +77,7 @@ We wrote these programs ourselves and filled them with random numbers. Nobody el
 - [How it works](#how-it-works), [what it uses of virtax](#what-it-uses-of-virtax) and [how it compares](#how-it-compares)
 - [What was hard](#what-was-hard)
 - [Run it](#run-it): [on a fresh server](#on-a-fresh-server), [with a cluster you have](#with-a-cluster-you-have), [in the notebook](#in-the-notebook), [with PyTorch](#with-pytorch)
-- [What comes back](#what-comes-back): [compared with Kishu](#what-comes-back), [searches](#200-searches-for-the-line), [tries](#120-tries-with-three-fixes-each), [rewinds](#1000-rewinds-into-a-cell)
+- [What comes back](#what-comes-back): [compared with Kishu](#what-comes-back), [searches](#200-searches-for-the-line), [other people's programs](#20-programs-that-broke-for-other-people), [tries](#120-tries-with-three-fixes-each), [rewinds](#1000-rewinds-into-a-cell)
 - [Measurements](#measurements)
 - [Known limits](#known-limits)
 - [Tests](#tests)
@@ -321,6 +322,48 @@ In programs that no earlier round had seen, **200 of 200 were right**, on 10 ser
 
 </details>
 
+### 20 programs that broke for other people
+
+Each of these was posted on Stack Overflow or one of its sister sites, by someone whose numbers had become huge or `nan`. We ran them as they were posted, with a fixed seed, and asked unrun when the number in question went over a million and when it stopped being a number. Python's own tracer ran the same program in the same machine, without unrun, and an answer counts as right only when it names the same line with the same values before and after it. For one that is about an attribute, `self.w_jk`, we could compare [only the line](docs/spike-results.md#what-other-peoples-programs-showed).
+
+We did not pick the ones that suit unrun. A script kept every program that is complete, needs no file and breaks when it runs today, and [the list with its questions](https://github.com/victorjayeoba/unrun/commit/2801295) was public before unrun saw any of them. [How we chose them, and what they showed](docs/spike-results.md#what-other-peoples-programs-showed). [bench/bugs.py](bench/bugs.py)
+
+**What it does not tell you:** the line is where the number broke, and rarely where the mistake is. A learning rate that is too high shows up in the line that uses it. What you get for that is the kernel just before this line, with the weights and the gradient still there to look at.
+
+<details>
+<summary><b>All 20, with the line that unrun named and what people there say was wrong</b></summary>
+
+<!-- bugs -->
+**33 of 33 answers were right**, in [this run](https://github.com/victorjayeoba/unrun/actions/runs/53330653674). The programs ran for 0.34 s to 9.62 s, half of the answers took less than 7.45 s, and the slowest 34.1 s.
+
+| Program | Over a million | `nan` or `inf` | The cause, as answered there |
+| --- | --- | --- | --- |
+| [A network that learns XOR](https://stackoverflow.com/questions/46494984) | line 29 | line 28 | The gradient of the loss is wrong |
+| [Linear regression with five weights](https://stackoverflow.com/questions/44871904) | line 63 | line 63 | One index is wrong in the gradient, and the learning rate is too high |
+| [A linear model in PyTorch](https://stackoverflow.com/questions/63630290) | line 35 | line 35 | The learning rate is too high |
+| [A network of one layer](https://stackoverflow.com/questions/57962057) | line 35 | line 35 | The sigmoid returns something else than a sigmoid |
+| [A network with a hidden layer](https://stackoverflow.com/questions/51467369) | never | line 81 | The first weights and the learning rate are too large |
+| [A network with two hidden layers](https://stackoverflow.com/questions/63603863) | line 51 | line 51 | Two guesses, at the sigmoid and at the logarithms |
+| [Polynomials of nine degrees](https://stackoverflow.com/questions/53508268) | line 53 | line 53 | The gradient is far larger than the weights |
+| [A line through four points](https://stackoverflow.com/questions/56052457) | line 21 | line 21 | The gradient is wrong |
+| [A line through four points, until it converges](https://stackoverflow.com/questions/69138582) | line 35 | line 35 | The learning rate is too high |
+| [A line through a parabola](https://stackoverflow.com/questions/48579891) | line 22 | line 22 | The gradient is not divided by the number of samples, and the inputs are large |
+| [House prices from two inputs](https://stackoverflow.com/questions/48497092) | line 43 | line 43 | The inputs are not scaled, so it diverges |
+| [Regression with two inputs](https://stackoverflow.com/questions/45912277) | line 42 | line 42 | The learning rate is too high |
+| [A parabola in PyTorch](https://stackoverflow.com/questions/66143829) | line 25 | never | The inputs are not scaled |
+| [A polynomial through a sine](https://stackoverflow.com/questions/59850930) | line 29 | line 29 | The learning rate is too high |
+| [Least squares with two inputs](https://stackoverflow.com/questions/41150457) | line 34 | never | The learning rate is too high |
+| [A mixture of gamma distributions](https://stackoverflow.com/questions/78536889) | never | line 107 | The answer mends another program of that question |
+| [A product of random matrices](https://stackoverflow.com/questions/72518465) | line 14 | never | Some of the random matrices make it grow |
+| [A network for a regression](https://datascience.stackexchange.com/questions/49802) | line 24 | never | Perhaps the shape of the biases |
+| [A line through twenty points](https://stats.stackexchange.com/questions/432707) | line 12 | never | The inputs are not scaled |
+| [Least squares with two learning rates](https://stats.stackexchange.com/questions/315664) | line 32 | line 32 | The learning rate is too high |
+<!-- /bugs -->
+
+"Never" means that it never came to that, so we did not ask. The programs are their authors' (CC BY-SA), so this repository only links to them.
+
+</details>
+
 ### 120 tries with three fixes each
 
 A program of one of four shapes (a loop, a function that calls another, a function that is called in each step, a training with random batches) breaks at a step that nobody knows before, and its cell ends, fails or still runs. Then `%%try` gets three fixes: one that does nothing, and two of six others, of which some help, some help for a while, some do not, and some have a mistake in them. Beside the kernel, a plain Python that knows nothing of unrun runs the same program from its start, with the fix written into it. A try counts as right only when every row of the table says what happened there, with the same loss, when each branch holds exactly the data of that plain run, and when the notebook is as if nobody had tried anything. [bench/tries.py](bench/tries.py)
@@ -459,7 +502,7 @@ virtax's developers confirmed all three reports. Two are fixed, in 0.1.27 and 0.
 
 - **On real virtax:** 52 tests in ten suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, find the line that broke it, try fixes from there, do the same with PyTorch, kill kernels, restart virtax's control plane, run until snapshots have to be given up, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
 - **This page:** [one more suite](tests/live/test_readme.py) runs the commands under "On a fresh server" as they are written here, on a GitHub runner without virtax and without package lists, and then undoes a cell in JupyterLab.
-- **Without virtax:** 509 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
+- **Without virtax:** 516 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
 - **The page to try:** [a test in Chrome](tests/page/test_page.py) presses every button, at the size of a desktop and of a phone, and compares what the page shows with [the recording](docs/recording.json).
 
 ```bash

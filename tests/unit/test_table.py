@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from table import TABLE, _said, comparison, fill, rewinds, searches, table, tries
+from table import TABLE, _said, bugs, comparison, fill, rewinds, searches, table, tries
 
 HOST = {
     "cpu": "AMD EPYC 7763",
@@ -13,6 +13,10 @@ HOST = {
     "virtax": "0.1.26",
     "run": "https://example.test/1",
 }
+BUGS = [
+    {"id": 46494984, "asked": "cost > 1e6", "ran": 0.5, "right": {"line": 29}},
+    {"id": 46494984, "asked": "np.isnan(cost)", "ran": 2.0, "right": {"line": 28}},
+]
 
 
 @pytest.fixture
@@ -41,6 +45,7 @@ def results(tmp_path):
     more = [{"tries": [{"says": each} for each in some]} for some in says]
     write_rewinds(tmp_path, 5, [("ended", None)] * 4, 4, "tries", more)
     write_rewinds(tmp_path, 6, [("ended", None)] * 4, 4, "unseen-tries", more[:1])
+    write_rewinds(tmp_path, 7, [(None, None), (None, "not line 9")], 3, "bugs", BUGS)
     return tmp_path
 
 
@@ -124,6 +129,15 @@ def test_the_fixes_are_counted_by_what_became_of_them(results):
     )
 
 
+def test_each_program_of_others_is_told_with_its_misses(results):
+    first, *_, row = bugs(results).splitlines()
+    assert first.startswith("**1 of 3 answers were right**, in [this run](https://ex")
+    assert "ran for 0.50 s to 2.00 s" in first
+    assert "half of the answers took less than 0.75 s, and the slowest 1.00 s" in first
+    assert "[A network that learns XOR](https://stackoverflow.com/questions/4649" in row
+    assert "| line 29 | **wrong** | The gradient of the loss is wrong |" in row
+
+
 def test_it_says_how_often_one_notebook_can_be_rewound(results):
     last = rewinds(results).splitlines()[-1]
     assert "2 more notebooks 6 times each" in last
@@ -145,6 +159,7 @@ def test_it_does_not_call_a_real_server_a_virtual_machine(results):
 
 def test_only_what_is_between_the_marks_changes(results):
     page = (
+        "<!-- bugs -->\nold\n<!-- /bugs -->\n"
         "<!-- searches -->\nold\n<!-- /searches -->\n"
         "<!-- tries -->\nold\n<!-- /tries -->\n"
         "<!-- rewinds -->\nold\n<!-- /rewinds -->\n"

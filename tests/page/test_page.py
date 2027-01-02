@@ -17,6 +17,13 @@ SMALL = {"width": 320, "height": 640}
 IS_LIVE = "document.documentElement.classList.contains('live')"
 IS_DAY = "document.documentElement.classList.contains('day')"
 NO_WEBGL = "HTMLCanvasElement.prototype.getContext = () => null"
+# The page has no 3D where that is slow, and the machines of GitHub have no graphics card.
+SLOW_IS_FINE = """const real = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function (kind, options) {
+  const allowed = { ...options, failIfMajorPerformanceCaveat: false };
+  return real.call(this, kind, allowed);
+};"""
+SOFTWARE = "--enable-unsafe-swiftshader"
 
 
 class Quiet(SimpleHTTPRequestHandler):
@@ -36,9 +43,7 @@ def address():
 @pytest.fixture(scope="module")
 def chrome():
     with playwright.sync_playwright() as p:
-        # The machines of GitHub have no graphics card, so Chrome draws there by itself.
-        args = ["--enable-unsafe-swiftshader"]
-        browser = p.chromium.launch(channel="chrome", args=args)
+        browser = p.chromium.launch(channel="chrome", args=[SOFTWARE])
         yield browser
         browser.close()
 
@@ -48,8 +53,7 @@ def opened(chrome, address, size, webgl=True):
     page, errors = context.new_page(), []
     page.on("pageerror", errors.append)
     page.on("console", lambda said: said.type == "error" and errors.append(said.text))
-    if not webgl:
-        page.add_init_script(NO_WEBGL)
+    page.add_init_script(SLOW_IS_FINE if webgl else NO_WEBGL)
     page.goto(address)
     page.locator("html.ready").wait_for()
     assert page.evaluate(IS_LIVE) == webgl
@@ -159,7 +163,7 @@ def test_another_button_while_it_still_plays(chrome, address):
     """With motion, so that the first one is in the middle when the second is pressed."""
     page = chrome.new_page(viewport=DESKTOP)
     page.goto(address)
-    page.locator("#back [data-take='30']").click()
+    page.locator("#back [data-take='10']").click()
     page.wait_for_timeout(900)
     codes, _ = press(page, "back", "20")
     assert len(codes) == 3 and codes[0] == "%unrun 20s"
@@ -294,8 +298,20 @@ def test_nothing_is_drawn_while_nothing_moves(chrome, address):
     page.close()
 
 
+def test_the_chart_stands_in_without_a_graphics_card(chrome, address):
+    """The 3D would be drawn all the same, at five pictures a second."""
+    args = [SOFTWARE, "--disable-gpu"]
+    with chrome.browser_type.launch(channel="chrome", args=args) as browser:
+        page = browser.new_page(viewport=DESKTOP, reduced_motion="reduce")
+        page.goto(address)
+        page.locator("html.ready").wait_for()
+        assert not page.evaluate(IS_LIVE)
+        playwright.expect(page.locator("#chart polyline").first).to_be_visible()
+
+
 def test_the_chart_stands_in_when_the_3d_does_not_load(chrome, address):
     page = chrome.new_page(viewport=DESKTOP, reduced_motion="reduce")
+    page.add_init_script(SLOW_IS_FINE)
     page.route("**/three.module.min.js", lambda route: route.abort())
     page.goto(address)
     page.locator("html.ready").wait_for()

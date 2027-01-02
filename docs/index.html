@@ -573,8 +573,10 @@
     <script>
       const byId = (id) => document.getElementById(id);
       const root = document.documentElement.classList;
-      // Without 3D all stands under each other, and the chart takes the place of the rail.
-      const canDraw = document.createElement("canvas").getContext("webgl2");
+      // Without 3D, or where it would be slow, all stands under each other, and the chart takes the place of the rail.
+      const canDraw = document
+        .createElement("canvas")
+        .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
       root.toggle("live", Boolean(canDraw));
       const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
       // The longest that any cell is waited for here, in seconds.

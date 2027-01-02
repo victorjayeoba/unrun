@@ -716,6 +716,9 @@ class Proxy:
         stretches, gap = self._stretches()
         if not stretches:
             raise ValueError("no cell has run that could be searched")
+        if not await self._mids_hold_much():
+            # What is used from here on can be the room of the copies.
+            self._before_mids = None
         now = Start(None)
         if not self._died:
             said = await self._consult("judge", condition=condition)

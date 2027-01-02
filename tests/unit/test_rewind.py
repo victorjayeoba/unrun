@@ -240,6 +240,30 @@ def test_the_next_cell_gives_much_room_back(client, fake, tree):
     assert run(client, "%tree") == "main: start, cell 1, cell 2"
 
 
+def test_they_do_not_go_for_the_room_that_a_search_took(
+    client, fake, tree, monkeypatch
+):
+    """On virtax they held 12% of it, three fixes 4% more, and the points went."""
+    run(client, "import time; time.sleep(1)")
+    points, start_from = inside(tree), fake.start_from
+
+    def takes_room(*args, **more):
+        fake.used = 0.2
+        return start_from(*args, **more)
+
+    monkeypatch.setattr(fake, "start_from", takes_room)
+    run(client, "%unrun loss > 10", 60)
+    assert points and fake.used == 0.2
+    assert "any more" not in run(client, "b = 2")
+    assert inside(tree) == points
+
+
+def test_they_do_go_for_the_room_they_took_before_a_search(client, fake, tree):
+    reply_for(client, hold_much(client, fake, tree))
+    run(client, "%unrun loss > 10", 60)
+    assert "cannot go back into cell 1 any more" in run(client, "b = 2")
+
+
 def test_cells_sent_at_once_need_no_second_point(client, fake, tree):
     hold_much(client, fake, tree)
     assert "cannot go back into cell 1 any more" in run(client, "b = 2")

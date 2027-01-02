@@ -145,7 +145,8 @@ def find(ask, *after):
         print(take.run(ask, 300))
         *_, state = [take.run(code) for code in after]
         print(state, flush=True)
-        step, loss = eval(state)
+        # It may come after a word about room.
+        step, loss = eval(state.splitlines()[-1])
         assert step <= 1800 and loss < 10
         return take.kept()
 

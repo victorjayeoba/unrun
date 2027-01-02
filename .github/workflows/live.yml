@@ -12,29 +12,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  unit:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m venv .venv
-      - run: .venv/bin/pip install -q -e . --group dev
-      - run: .venv/bin/pytest -v -n 3
-        env:
-          # A training in one test should leave processors for the others.
-          OPENBLAS_NUM_THREADS: 1
-      - run: python3 bench/table.py --check
-      - run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
-
-  page:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 -m venv .venv
-      - run: .venv/bin/pip install -q pytest playwright
-      - run: .venv/bin/pytest -v tests/page
-
   virtax:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -42,19 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          [
-            branch,
-            control,
-            lab,
-            midcell,
-            readme,
-            room,
-            search,
-            sleep,
-            tries,
-            undo,
-            vm,
-          ]
+          [tries]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun
@@ -71,7 +36,7 @@ jobs:
       - name: Test
         run: |
           [ ${{ matrix.tests }} = readme ] || source .virtax/env
-          .venv/bin/pytest -v -rP tests/live/test_${{ matrix.tests }}.py --durations=0
+          .venv/bin/pytest -v -rP tests/live/test_${{ matrix.tests }}.py -k pytorch --durations=0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

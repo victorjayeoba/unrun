@@ -3,7 +3,7 @@ name: tries
 on:
   # 120 with 3 fixes each take 10 servers a quarter of an hour, so not on every push.
   push:
-    branches: [tries]
+    branches: [unseen-tries]
     paths:
       - unrun/**
       - bench/tries.py
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+        seed: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax
@@ -37,12 +37,12 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q -e .
           source .virtax/env
-          .venv/bin/python bench/tries.py tries 12 6 ${{ matrix.seed }}
+          .venv/bin/python bench/tries.py unseen-tries 12 6 ${{ matrix.seed }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: tries-${{ matrix.seed }}
-          path: bench/results/tries/
+          path: bench/results/unseen-tries/
       - name: What virtax logged
         if: failure()
         run: |

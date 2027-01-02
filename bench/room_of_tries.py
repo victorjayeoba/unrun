@@ -25,7 +25,7 @@ with notebook() as client:
     print("before", used(), flush=True)
     training = take.start("train(rate=0.02, grow=1.002, steps=1800)")
     for _ in range(60):
-        take.listen(5, training)
+        take.listen(5)
         print("  training", used(), flush=True)
         if "ended" in take._cells[training]:
             break

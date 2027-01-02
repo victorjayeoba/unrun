@@ -26,18 +26,19 @@ def test_each_fix_ends_as_the_training_with_that_fix_in_it(client):
     assert reply_for(client, training, 90)["status"] == "ok"
     now = seen(client)
     step, before, after = eval(run(client, TRUTH), {"nan": float("nan")})
-    fixes = "rate = rate / 1000", "pass", "rate, weights = 0.01, weights * 0.5"
+    fixes = "rate = rate / 100", "pass", "rate = rate / 2"
     said = try_fixes(client, "loss > 10", *fixes)
     assert "line 9: loss = float(np.mean(wrong**2))" in said
     assert f"loss: {before:.4g}, then {after:.4g}" in said
-    [helped, useless, _] = [
+    helped, useless, for_a_while = [
         line for line in said.splitlines() if line.startswith("try-")
     ]
     assert "ended, " in helped
-    # A fix that changes nothing breaks on the same line, with the same number.
-    assert "loss > 10 again, line 9, 0 s" in useless and f"{after:.4g}" in useless
+    # It went on until the loss was no number any more.
+    assert "still loss > 10 at the end, " in useless and "loss: nan" in useless
+    assert "loss > 10 again, line 9, " in for_a_while
     assert seen(client) == now
-    assert "try-1 (rate = rate / 1000): cell 1" in run(client, "%tree")
+    assert "try-1 (rate = rate / 100): cell 1" in run(client, "%tree")
     run(client, "%switch try-1", 60)
     tried = seen(client)
     assert len(tried) == 1200 and tried[:step] == now[:step]
@@ -52,9 +53,9 @@ def test_each_fix_ends_as_the_training_with_that_fix_in_it(client):
 def test_the_cell_goes_on_while_its_fixes_are_tried(client):
     training = start(client, LEARN.replace("STEPS", "10**9"))
     time.sleep(28)
-    asked = start(client, "%%try loss > 10\nrate = 1e-4\npass")
+    asked = start(client, "%%try loss > 10\nrate = 0.02\npass")
     table = ""
-    while not ("runs, 3 s" in table and "again" in table):
+    while not ("runs, 3 s" in table and "still loss > 10, 3 s" in table):
         msg = client.get_iopub_msg(timeout=90)
         table = msg["content"].get("data", {}).get("text/plain", table)
     print(table)
@@ -65,7 +66,7 @@ def test_the_cell_goes_on_while_its_fixes_are_tried(client):
     assert reply_for(client, training, 60)["ename"] == "KeyboardInterrupt"
     assert run(client, "loss < 10") == "False"
     assert "on branch try-1" in run(client, "%switch try-1", 60)
-    assert run(client, "loss < 10, rate < 1e-3, step == len(seen)") == str(
+    assert run(client, "loss < 10, rate < 1, len(seen) - step in (0, 1)") == str(
         (True, True, True)
     )
 

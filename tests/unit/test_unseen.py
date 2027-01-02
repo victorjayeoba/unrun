@@ -76,7 +76,8 @@ class SimulatedCopy:
 
     def _found(self, now: int) -> dict | None:
         if rise := self._program.became_true(self._line, now):
-            found = {"line": rise, "lines": rise - self._line, "source": ""}
+            lines = rise - self._line
+            found = {"line": rise, "lines": lines, "began": lines - 1, "source": ""}
             return found | {"values": {}, "function": "", "trail": 0}
 
     async def until(self, *states):

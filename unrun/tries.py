@@ -20,7 +20,7 @@ class Try:
     values: dict[str, str] = field(default_factory=dict)
     # Seconds since the line.
     ran: float = 0.0
-    # Where the cell is over, when the condition did not become true again.
+    # Where the cell is over, if the condition became false and stayed so.
     machine: str | None = None
 
 
@@ -83,15 +83,19 @@ class Tries(Search):
             if said["trouble"]:
                 each.says = said["trouble"]
                 return False
+            still = f"still {self._condition}" if said["true"] else ""
             if said["ended"]:
                 break
-            each.says = "runs"
+            each.says = still or "runs"
             if end_by and clock() > end_by:
                 raise VmError("does not stop")
             if self._enough.is_set() and not end_by:
                 await copy.ask("end")
                 end_by = clock() + END_LIMIT
             await asyncio.sleep(LOOK_EVERY)
+        if still:
+            each.says = f"{still} at the end"
+            return False
         await copy.rests()
         each.says = said["state"] if said["state"] == "stopped" else "ended"
         return True

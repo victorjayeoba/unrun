@@ -41,7 +41,7 @@ def test_each_fix_that_holds_becomes_a_branch(client, fake):
     last = said[said.rindex("try-1   ") :].splitlines()
     assert last[0].startswith("try-1   rate = rate / 1e3   loss: 8.75e-69")
     assert "ended, " in last[0] and "ended, " in last[2]
-    assert "loss > 10 again, line 4, 0 s" in last[1]
+    assert "still loss > 10 at the end, " in last[1]
     # Nothing has happened to the notebook.
     assert run(client, "print((rate, loss))") == now
     assert run(client, "%tree").splitlines()[1:] == [
@@ -56,6 +56,14 @@ def test_each_fix_that_holds_becomes_a_branch(client, fake):
     assert run(client, "%unrun", 60) == "back to before cell 4"
     assert run(client, "%switch try-3", 60) == "on branch try-3, after cell 2"
     assert run(client, "print((rate, loss))") == str(trained(lambda rate: 0.01))
+
+
+def test_a_fix_that_helps_for_a_while_says_until_when(client):
+    run(client, BEGIN)
+    run(client, TRAINS)
+    said = run(client, "%%try loss > 10\nrate = rate / 3", 60)
+    assert "loss > 10 again, line 4, 0 s" in said
+    assert "no fix held. Your notebook is as it was" in said
 
 
 def test_copies_of_a_try_reach_nothing_outside(client, fake):
@@ -99,7 +107,7 @@ def test_the_cell_goes_on_while_fixes_are_tried_and_a_stop_keeps_them(client, fa
     time.sleep(1)
     asked = start(client, "%%try n > 30\nn = -10**6\npass")
     shown = []
-    while not any(text.count("runs, ") == 1 for text in shown):
+    while not any("runs, " in text and "still n > 30, " in text for text in shown):
         msg = client.get_iopub_msg(timeout=30)
         if "data" in msg["content"]:
             shown.append(msg["content"]["data"]["text/plain"])

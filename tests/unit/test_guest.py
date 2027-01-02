@@ -756,11 +756,44 @@ def test_a_fix_changes_each_name_where_it_is(kernel):
     assert run(client, "print(rate, much, 'new' in globals())") == "7 1 False"
 
 
-def test_it_stands_still_where_a_fix_did_not_help(kernel):
+def test_a_fix_that_did_not_help_is_seen_at_the_end(kernel):
     client = ready(kernel, "loss > 10", TRAINS)
-    said = go_on_with(client, "pass", "found")
-    assert said["found"]["source"] == "loss = loss * rate"
-    assert said["found"]["lines"] == client.at + 1
+    said = go_on_with(client, "pass", "over")
+    assert said["true"] and said["found"] is None
+
+
+def test_it_stands_still_where_it_became_true_again(kernel):
+    client = ready(kernel, "loss > 10", TRAINS)
+    found = go_on_with(client, "rate = rate / 3", "found")["found"]
+    assert found["source"] == "loss = loss * rate"
+    assert found["lines"] > client.at + 10
+
+
+# As in most trainings, the loss says what the step before it has done.
+LEARNS = """
+import numpy as np
+wrong, rate, seen, ones = 1.0, 1.0, [], np.ones(3)
+for step in range(40):
+    loss = wrong * 2 * ones
+    seen.append(float(loss[0]))
+    wrong = wrong * rate
+    rate = rate * 1.1
+"""
+
+
+def test_a_fix_may_need_some_steps(kernel):
+    client = ready(kernel, "loss.mean() > 10", LEARNS)
+    said = go_on_with(client, "rate = 0.01", "over")
+    assert not said["true"] and said["found"] is None
+    seen = eval(run(client, "print(seen)"))
+    assert seen[7] > 10 > seen[8] > seen[9]
+
+
+@pytest.mark.parametrize("fix", ["wrong = float('nan')", "ones[0] = np.nan"])
+def test_what_is_no_number_has_not_become_better(kernel, fix):
+    client = ready(kernel, "loss.mean() > 10", LEARNS)
+    said = go_on_with(client, f"{fix}; rate = 0.01", "over")
+    assert said["true"] and "nan" in said["values"]["loss"]
 
 
 def test_a_fix_that_fails_is_told(kernel):

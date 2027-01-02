@@ -758,8 +758,8 @@ class Proxy:
         return f"{where}, {back:.0f} s earlier\n{found.text}"
 
     async def _try(self, command: magics.Command, request: wire.Msg) -> str:
-        """Goes on from before the line with each fix, next to the notebook. Each that
-        does not make the condition true again becomes a branch."""
+        """Goes on from before the line with each fix, next to the notebook. Each after
+        which the condition becomes false, and stays so, becomes a branch."""
         search = self._searcher(Tries)
         found = await self._find(command.until, request, search)
         cell = found.stretch.cell

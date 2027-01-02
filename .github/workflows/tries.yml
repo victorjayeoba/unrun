@@ -1,0 +1,53 @@
+name: tries
+
+on:
+  # 120 with 3 fixes each take 10 servers a quarter of an hour, so not on every push.
+  push:
+    branches: [tries]
+    paths:
+      - unrun/**
+      - bench/tries.py
+      - .github/workflows/tries.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tries-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tries:
+    name: tries ${{ matrix.seed }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Run
+        env:
+          UNRUN_LOG: DEBUG
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+          source .virtax/env
+          .venv/bin/python bench/tries.py tries 12 6 ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tries-${{ matrix.seed }}
+          path: bench/results/tries/
+      - name: What virtax logged
+        if: failure()
+        run: |
+          source .virtax/env || true
+          vx machine list || true
+          vx cluster pool || true
+          sudo journalctl -u virtax-worker --no-pager -n 200 || true
+          sudo journalctl -u virtax-control --no-pager -n 200 || true

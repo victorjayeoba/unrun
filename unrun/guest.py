@@ -106,7 +106,8 @@ class Watch:
         """From where it is held after so many lines, until the cell is over, or to where
         another copy stops and says what that function sees. With `hold` it is held each
         time it became true. With `stay` the cell does not end where it stops, and goes
-        on from there with a `fix`."""
+        on from there with a `fix`, as if the condition were true already: what it is
+        about was often done before that line."""
         if self.state not in ("held", "found", "ready") or at != self._lines:
             return
         self._stop_at, self._function, self._hold = stop_at, function, hold
@@ -185,6 +186,8 @@ class Watch:
         true = self._judge.of(names, own)
         if true is not None:
             self._judged = names, own
+            # A loss that is no number any more has not become better.
+            true = true or bool(self._fix) and self._judge.has_nan(names, own)
         became = bool(true) and not self._true and not self._true_in.get(function)
         if true is not None:
             self._true = self._true_in[function] = true
@@ -202,13 +205,13 @@ class Watch:
         return became
 
     def _go_on(self, frame) -> None:
-        """As if it had not been found, and with the fix."""
-        self._true_in = self._judge.around(frame)
-        self._true = next(iter(self._true_in.values()), None)
+        place = _frame_of(self._function, frame)
+        self._true_in = {_function(place.f_code): True}
+        self._true = True
         self._values, self._took, self._watching = {}, None, 0.0
         self._since = time.perf_counter()
         try:
-            _change(_frame_of(self._function, frame), self._fix)
+            _change(place, self._fix)
         except Exception as error:
             self._trouble = f"{type(error).__name__}: {error}"
             self._wait("failed")
@@ -334,10 +337,16 @@ class Judge:
         return true
 
     def values(self, *places: dict) -> dict[str, str]:
+        found = self._found(*places)
+        return {name: _short(value) for name, value in found.items() if _is_data(value)}
+
+    def has_nan(self, *places: dict) -> bool:
+        return any(map(_has_nan, self._found(*places).values()))
+
+    def _found(self, *places: dict) -> dict:
         """Each name as it is in the last of the places that have it."""
         names = self._code.co_names
-        found = {name: each[name] for each in places for name in names if name in each}
-        return {name: _short(value) for name, value in found.items() if _is_data(value)}
+        return {name: each[name] for each in places for name in names if name in each}
 
 
 class Guest:
@@ -549,6 +558,15 @@ def _is_own(task: asyncio.Task) -> bool:
 
 def _is_data(value) -> bool:
     return not callable(value) and type(value).__name__ != "module"
+
+
+def _has_nan(value) -> bool:
+    """Of an array too, as nothing else is not equal to itself."""
+    try:
+        other = value != value
+        return bool(other.any() if hasattr(other, "any") else other)
+    except Exception:
+        return False
 
 
 def _short(value) -> str:

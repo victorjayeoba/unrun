@@ -263,14 +263,14 @@ All of them together had 720 fixes: 129 held, 185 broke again, 191 never recover
 A cell works in small steps, up to 100 a second. Each one adds to a list, writes to a random place in 32 MiB of memory, and adds to a file and to a database in memory. A third of the cells do that in a plain loop, a third in a function that catches every error, and a third spend most of their time in long calls into C. Then the cell still runs, has ended and we looked at its result, has spoiled its data and failed, or has killed the kernel, and we rewind into the middle of it. The same work done again outside the machine says what each part should be. Only the very last step may be half done, as with the stop button. Any other difference, a point newer than asked for, or no answer at all makes the rewind a wrong one. [bench/rewinds.py](bench/rewinds.py)
 
 <!-- rewinds -->
-**1,000 of 1,000 were right**, on 20 servers with 25 in each notebook, in [this run](https://github.com/victorjayeoba/unrun/actions/runs/52785696048).
+**1,000 of 1,000 were right**, on 20 servers with 25 in each notebook, in [this run](https://github.com/victorjayeoba/unrun/actions/runs/53284698869).
 
 | The cell | Rewinds | Right | Half took less than | Slowest |
 | --- | --- | --- | --- | --- |
-| still ran | 572 | 572 | 0.78 s | 2.64 s |
-| ended, and its result was looked at | 159 | 159 | 0.90 s | 2.46 s |
-| killed the kernel | 139 | 139 | 0.87 s | 2.30 s |
-| spoiled its data and failed | 130 | 130 | 0.84 s | 1.80 s |
+| still ran | 572 | 572 | 0.75 s | 3.04 s |
+| ended, and its result was looked at | 159 | 159 | 0.82 s | 3.76 s |
+| killed the kernel | 139 | 139 | 0.74 s | 2.81 s |
+| spoiled its data and failed | 130 | 130 | 0.80 s | 2.26 s |
 
 We rewound 3 more notebooks 60 times each. In all of them the first 33 were right.
 <!-- /rewinds -->
@@ -343,7 +343,7 @@ virtax's developers confirmed all three reports. Two are fixed, in 0.1.27 and 0.
 - Only the machine goes back. An email that a cell sent stays sent, a row in a database elsewhere stays there, and connections to the outside are dead after an undo.
 - `%unrun loss > 10` runs the code again, so it takes about as long as the stretch it has to look through, and longer when the copies share the processors with the notebook: 26 to 88 seconds in our recordings, for trainings of 42 to 78 seconds on a server with 4 CPUs. A loop that counts nothing, neither in a number nor in a list, gives unrun no way to see how far a slow copy has come, and it may miss the end of it. Code that does something else the second time cannot be searched, and [the guide](docs/guide.md#back-to-the-line-that-broke-it) says what that means for downloads.
 - `%%try` needs the same, and then the rest of the cell for each fix. All of them run at once, up to eight, and share the processors. Each that holds is a branch and keeps as much room as one, until the next `%%try`.
-- A rewound loop runs on for 0.1 to 0.2 seconds before it stops, and for one to five when the first interrupt gets lost. One step can be half done, as with the stop button.
+- A rewound loop usually runs on for 0.1 to 0.2 seconds before it stops, 0.44 at most in the 1,000 rewinds above, and for one to five when the first interrupt gets lost. One step can be half done, as with the stop button.
 - There is no snapshot while one long call into C code holds Python.
 - The machine's clock does not go back, so code that measures time sees a jump.
 

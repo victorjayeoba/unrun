@@ -15,7 +15,7 @@ Your training loop has run for ten minutes and the loss has just turned into `na
 
 What it cannot do:
 
-- The restored loop runs on for a moment before it stops, one or two tenths of a second in our tests. ipykernel sometimes loses the interrupt, and then it takes one second for a loop that prints and five for a silent one. A step can be half done, as with the stop button, and code that quietly saves something when it is stopped has 5 seconds for it.
+- The restored loop runs on for a moment before it stops, usually one or two tenths of a second. ipykernel sometimes loses the interrupt, and then it takes one second for a loop that prints and five for a silent one. A step can be half done, as with the stop button, and code that quietly saves something when it is stopped has 5 seconds for it.
 - The clock of the machine does not go back. Code that measures how long it has been running sees a jump.
 - There is no snapshot while one long call into C code holds Python, because such a kernel could not be stopped either.
 

@@ -1,5 +1,6 @@
 """Programs with one line that makes the loss high, and two things next to it that could
-be taken for that. Each is watched as a whole, and in pieces as from several snapshots.
+be taken for that. Each is watched as a whole, with three fixes from just before that
+line, and in pieces as from several snapshots.
 
 Left out is a function that gets two different losses, for it is a matter of taste whether
 the one or the other has become high there."""
@@ -46,6 +47,7 @@ def shows(*loss, **more):
 def takes(value, call):
     return call(value)
 history = [30.0, 2.0, 40.0]
+rate = 1.5
 """
 BESIDE = [
     "pass",
@@ -66,7 +68,7 @@ BESIDE = [
     "sorted(history, key=lambda loss: -loss)",
     "sorted(history[1:2], key=lowers)",
     "takes(loss, scales)",
-    "class Settings:\n    loss = 0\n    rate = 1",
+    "class Settings:\n    loss = 0\n    rows = 1",
     "for each in yields():\n    low = each",
     "shows(loss, 1, a=2)",
     "kept = loss; del loss; loss = kept",
@@ -74,7 +76,14 @@ BESIDE = [
     "thing = Any()\nthing.loss = 30",
     "other = (\n    loss\n    + 1\n)",
 ]
-LINE = "loss = loss * 1.5"
+LINE = "loss = loss * rate"
+# What a fix just before that line leads to: whether it is high at the end, and what it
+# was when it got high once more.
+FIXES = {
+    "pass": (True, None),
+    "rate = 0.1": (False, None),
+    "loss = 4.0": (True, "13.5"),
+}
 AROUND = {
     "a cell": f"""
 loss = 1.0
@@ -187,6 +196,22 @@ class Watch(guest.Watch):
         return self._lines == self._until
 
 
+class Try(Watch):
+    """Goes to where it was found, and on from there with a fix."""
+
+    def __init__(self, found: dict, fix: str):
+        self._there, self._with = found, fix
+        super().__init__()
+
+    def _wait(self, state):
+        self.state = state
+        if state == "held":
+            there = {name: self._there[name] for name in ("function", "owner")}
+            self.go(0, stop_at=self._there["began"], stay=True, **there)
+        else:
+            self.go(self._lines, fix=self._with)
+
+
 class Later:
     """Begins to watch after so many lines."""
 
@@ -261,6 +286,12 @@ def main(around: str, seed: str):
             wrong += 1
             print(f"{source}\nwith {outside} outside: {found}", flush=True)
             continue
+        for fix, expected in FIXES.items():
+            said = run(program, outside, lambda it=(found, fix): Try(*it))
+            again = said["found"] and said["found"]["values"]["loss"]
+            if said["trouble"] or (said["true"], again) != expected:
+                wrong += 1
+                print(f"{source}\nwith {outside} outside, {fix}: {said}", flush=True)
         cuts = sorted(chance.sample(range(1, whole["lines"] - 1), 2))
         rise = in_pieces(program, outside, cuts)
         if not rise or rise != (found["lines"], rise[1] | {"source": LINE}):
@@ -268,7 +299,7 @@ def main(around: str, seed: str):
             print(
                 f"{source}\nwith {outside} outside, cut at {cuts}: {rise}", flush=True
             )
-    sys.exit(f"{wrong} of {count} were wrong" if wrong else 0)
+    sys.exit(f"{wrong} wrong answers in {count} programs" if wrong else 0)
 
 
 if __name__ == "__main__":

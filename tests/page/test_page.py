@@ -51,8 +51,9 @@ def page(request, chrome, address):
 
 
 def last_lines(cell):
-    said = "".join(text for _, _, text in cell["shown"])
-    return "\n".join(said.strip().split("\n")[-4:])
+    tables = [text for _, kind, text in cell["shown"] if "display_data" in kind]
+    texts = [text for _, _, text in cell["shown"] if text not in tables[:-1]]
+    return "\n".join("".join(texts).strip().split("\n")[0 if tables else -4 :])
 
 
 def press(page, group, take):
@@ -73,6 +74,30 @@ def test_going_back_shows_what_the_machine_answered(page, seconds):
     verdict = page.locator("#back-cells .verdict").text_content()
     assert ("Not far enough" in verdict) == ("nan" in shown[1])
     assert "Rewound" in page.locator("#training-shown .error").text_content()
+
+
+@pytest.mark.parametrize("what", RECORDING["find"])
+def test_the_line_is_found_and_fixes_are_tried_from_there(page, what):
+    cells = RECORDING["find"][what]["cells"][1:]
+    codes, shown = press(page, "find", what)
+    assert codes == [cell["code"] for cell in cells]
+    assert shown == [last_lines(cell) for cell in cells]
+    assert "line 21: loss, step, rate" in shown[1] or "\nloss, step, rate" in shown[1]
+    step, loss = eval(shown[-1].split("\n")[-1])
+    verdict = page.locator("#find-cells .verdict").text_content()
+    assert f"step {step}" in verdict and f"{loss:#.3g}" in verdict
+
+
+def test_the_table_of_fixes_fills_as_it_did(chrome, address):
+    """With motion: half-way a fix still runs that has an end in the last table."""
+    page = chrome.new_page(viewport=DESKTOP)
+    page.goto(address)
+    page.locator("#find [data-take='fixes']").click()
+    table = page.locator("#find-cells .table")
+    playwright.expect(table).to_contain_text("runs, ", timeout=15_000)
+    playwright.expect(table).to_contain_text("%switch try-2", timeout=15_000)
+    assert "runs, " not in table.text_content()
+    page.close()
 
 
 @pytest.mark.parametrize("what", RECORDING["break"])

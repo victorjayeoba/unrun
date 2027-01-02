@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [search, tries, take]
-        take: [1, 2, 3]
+        scene: [tries]
+        take: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun, and what draws and encodes

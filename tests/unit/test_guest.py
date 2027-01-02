@@ -1263,10 +1263,29 @@ def test_a_fix_that_fails_is_told(kernel):
     assert said["trouble"].startswith("ZeroDivisionError: ")
 
 
-def test_a_name_that_is_not_there_is_told(kernel):
+@pytest.mark.parametrize("fix", ["momentum = 0", "rate = 0.5; momentum = 0"])
+def test_a_name_that_is_not_there_is_told(kernel, fix):
     client = ready(kernel, "loss > 10", TRAINS_IN_A_FUNCTION)
-    said = go_on_with(client, "momentum = 0", "failed")
+    said = go_on_with(client, fix, "failed")
     assert said["trouble"] == "NameError: there is no momentum to change"
+
+
+@pytest.mark.parametrize(
+    "fix",
+    [
+        "for group in groups: group['rate'] = 0.1",
+        "first = groups[0]; first['rate'] = 0.1",
+    ],
+)
+def test_a_fix_may_use_names_of_its_own(kernel, fix):
+    code = (
+        "groups, loss = [{'rate': 1.5}], 1.0\n"
+        "for step in range(8):\n"
+        "    loss = loss * groups[0]['rate']"
+    )
+    client = ready(kernel, "loss > 10", code)
+    said = go_on_with(client, fix, "over")
+    assert not said["trouble"] and not said["true"]
 
 
 def test_a_cell_that_fails_after_the_fix_is_told(kernel):

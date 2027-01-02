@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from itertools import groupby
 
-CELL_POINTS_KEPT = 20
+CELL_POINTS_KEPT = 21  # The last is the state now, so undo reaches back 20 cells.
 
 
 @dataclass

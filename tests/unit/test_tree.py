@@ -37,15 +37,17 @@ def test_older_than_picks_newest_old_enough(tree):
     assert tree.older_than("main", 100.0, now=40.0) is None
 
 
-def test_keeps_last_20_cell_points(tree):
-    add_cells(tree, 30)
-    assert ids(tree.to_remove(now=30.0)) == [f"p{n}" for n in range(10)]
+def test_the_last_20_cells_can_be_undone(tree):
+    add_cells(tree, 31)
+    gone = ids(tree.to_remove(now=30.0))
+    assert tree.before_cell("main", 11).id not in gone
+    assert tree.before_cell("main", 10).id in gone
 
 
-def test_keeps_last_20_cell_points_of_each_branch(tree):
+def test_the_last_20_cells_of_each_branch_can_be_undone(tree):
     add_cells(tree, 20)
     tree.add_branch("try", started_from="p19")
-    for n in range(20, 41):
+    for n in range(20, 42):
         tree.add(Point(f"t{n}", "try", "cell", n, float(n)))
     assert ids(tree.to_remove(now=50.0)) == ["t20"]
 
@@ -76,11 +78,11 @@ def test_mid_points_of_older_cells_go(tree):
 def test_mid_points_stay_for_as_long_as_the_cell_can_be_undone(tree):
     tree.add(Point("before", "main", "cell", 0, 0.0))
     tree.add(Point("m1", "main", "mid", 1, 1.0))
-    for cell in range(1, 20):
+    for cell in range(1, 21):
         tree.add(Point(f"p{cell}", "main", "cell", cell, 1.0 + cell))
         assert "m1" not in ids(tree.to_remove(now=1.0 + cell))
-    tree.add(Point("p20", "main", "cell", 20, 21.0))
-    assert "m1" in ids(tree.to_remove(now=21.0))
+    tree.add(Point("p21", "main", "cell", 21, 22.0))
+    assert "m1" in ids(tree.to_remove(now=22.0))
 
 
 def test_drop_mids_leaves_the_others_and_what_a_branch_started_from(tree):

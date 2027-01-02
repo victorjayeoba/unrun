@@ -693,9 +693,12 @@ class Names(ChainMap):
 def _change(frame, fix: str) -> None:
     code = compile(fix, "<fix>", "exec")
     names = Names([each for each, _ in _stack(frame) if _is_users(each.f_code)])
-    changes = {p.argval for p in dis.get_instructions(code) if p.opname == "STORE_NAME"}
-    if changes and not changes & names.keys():
-        raise NameError(f"there is no {' or '.join(sorted(changes))} to change")
+    used = {"STORE_NAME": set(), "LOAD_NAME": set()}
+    for part in dis.get_instructions(code):
+        used.get(part.opname, set()).add(part.argval)
+    # What it reads itself is a help on the way, and the rest may be a typing mistake.
+    if unknown := used["STORE_NAME"] - used["LOAD_NAME"] - names.keys():
+        raise NameError(f"there is no {' or '.join(sorted(unknown))} to change")
     exec(code, frame.f_globals, names)
 
 

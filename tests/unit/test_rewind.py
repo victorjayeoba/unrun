@@ -83,7 +83,7 @@ def went_back_to(fake):
 
 def hold_much(client, fake, tree):
     """A cell whose points take more than an eighth of the room."""
-    cell = start(client, "import time; time.sleep(1)")
+    cell = start(client, "import time; time.sleep(3)")
     eventually(lambda: inside(tree))
     fake.used = 0.2
     return cell

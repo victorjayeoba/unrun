@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from table import TABLE, _said, comparison, fill, rewinds, searches, table
+from table import TABLE, _said, comparison, fill, rewinds, searches, table, tries
 
 HOST = {
     "cpu": "AMD EPYC 7763",
@@ -36,15 +36,22 @@ def results(tmp_path):
         write_rewinds(tmp_path, seed, ends)
     write_rewinds(tmp_path, 3, [("ended", None)] * 3 + [("ended", "no")], 4, "searches")
     write_rewinds(tmp_path, 4, [("ended", None)] * 4, 4, "unseen")
+    says = ["ended, 9 s", "loss > 10 again, line 4, 2 s"], ["NameError: no, 0 s"]
+    says += ["ended, 3 s", "still loss > 10 at the end, 8 s"], ["ended, 1 s"]
+    more = [{"tries": [{"says": each} for each in some]} for some in says]
+    write_rewinds(tmp_path, 5, [("ended", None)] * 4, 4, "tries", more)
+    write_rewinds(tmp_path, 6, [("ended", None)] * 4, 4, "unseen-tries", more[:1])
     return tmp_path
 
 
-def write_rewinds(results, seed, ends, times=4, name="rewinds"):
+def write_rewinds(results, seed, ends, times=4, name="rewinds", more=()):
     lines = [{"times": times, "in one notebook": times // 2, "host": HOST}]
     lines += [
         {"number": n, "the cell": end, "wrong": wrong, "took": n / 2}
         for n, (end, wrong) in enumerate(ends, 1)
     ]
+    for line, each in zip(lines[1:], more, strict=False):
+        line |= each
     file = results / f"{name}/{seed}.jsonl"
     file.parent.mkdir(exist_ok=True)
     file.write_text("".join(json.dumps(line) + "\n" for line in lines))
@@ -106,6 +113,17 @@ def test_the_searches_are_counted_the_same_way(results):
     assert "no earlier round had seen, **4 of 4 were right**" in said.splitlines()[-1]
 
 
+def test_the_fixes_are_counted_by_what_became_of_them(results):
+    said = tries(results)
+    assert "**4 of 4 were right**" in said
+    *_, unseen, _, fixes = said.splitlines()
+    assert "no earlier round had seen, **4 of 4 were right**" in unseen
+    assert fixes == (
+        "All of them together had 8 fixes: 4 held, 2 broke again, 1 never recovered "
+        "and 1 failed."
+    )
+
+
 def test_it_says_how_often_one_notebook_can_be_rewound(results):
     last = rewinds(results).splitlines()[-1]
     assert "2 more notebooks 6 times each" in last
@@ -128,6 +146,7 @@ def test_it_does_not_call_a_real_server_a_virtual_machine(results):
 def test_only_what_is_between_the_marks_changes(results):
     page = (
         "<!-- searches -->\nold\n<!-- /searches -->\n"
+        "<!-- tries -->\nold\n<!-- /tries -->\n"
         "<!-- rewinds -->\nold\n<!-- /rewinds -->\n"
         "before\n<!-- comparison -->\nold\n<!-- /comparison -->\n"
         "between\n<!-- numbers -->\nold\n<!-- /numbers -->\nafter\n"

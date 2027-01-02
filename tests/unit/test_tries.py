@@ -5,7 +5,8 @@ import time
 import pytest
 from helpers import reply_for, run, start
 from replaying import ReplayingMachines
-from test_search import FOREVER, stop
+from test_proxy import eventually
+from test_search import FOREVER, slowly, stop
 
 from unrun import tries
 
@@ -149,6 +150,39 @@ def test_a_long_call_into_c_does_not_keep_a_try_alive(client, monkeypatch, how):
         msg = client.get_iopub_msg(timeout=5)
         shown = msg["content"].get("data", {}).get("text/plain", "")
     assert run(client, "%tree").endswith("try-2 (n = -n): cell 2")
+
+
+def test_a_stop_while_the_copies_start_does_not_count_against_the_fixes(
+    client, fake, monkeypatch
+):
+    monkeypatch.setattr(tries, "END_LIMIT", 1)
+    run(client, BEGIN)
+    run(client, TRAINS)
+    asked, text = start(client, "%%try loss > 10\nrate = 0\nrate = 1e-9"), ""
+    while "from just before it" not in text:
+        text = client.get_iopub_msg(timeout=30)["content"].get("text", "")
+    fake.start_delay = 3
+    time.sleep(1)
+    stop(client)
+    assert reply_for(client, asked)["status"] == "ok"
+    fake.start_delay = 0
+    assert run(client, "%tree").splitlines()[1:] == [
+        "  try-1 (rate = 0): cell 2",
+        "  try-2 (rate = 1e-9): cell 2",
+    ]
+
+
+def test_a_stop_while_the_search_clears_away_is_not_lost(client, fake, monkeypatch):
+    run(client, "a = 1")
+    cell = start(client, FOREVER)
+    time.sleep(1)
+    monkeypatch.setattr(fake, "remove_point", slowly(fake.remove_point))
+    asked = start(client, "%%try n > 30\nn = -10**6")
+    eventually(lambda: "remove_point" in fake.names())
+    stop(client)
+    assert "stopped, and nothing was changed" in reply_for(client, asked)["evalue"]
+    stop(client)
+    assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
 
 
 def test_what_a_try_cannot_find_changes_nothing(client):

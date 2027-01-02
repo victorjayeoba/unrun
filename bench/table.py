@@ -3,6 +3,8 @@
 import json
 import statistics
 import sys
+from collections import Counter
+from itertools import chain
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -79,6 +81,14 @@ TABLE = [
     ),
 ]
 
+# What the table of a %%try says, and what that means.
+BECAME = {
+    "ended, ": "held",
+    " again, ": "broke again",
+    "still ": "never recovered",
+    "": "failed",
+}
+
 
 def table(results: Path) -> str:
     lines = ["| | Median | Worst | Times |", "| --- | --- | --- | --- |"]
@@ -151,9 +161,25 @@ def count(folder: Path, what: str) -> list[str]:
 
 
 def searches(results: Path) -> str:
-    lines = count(results / "searches", "Searches")
-    unseen, *_ = count(results / "unseen", "Searches")
-    lines += ["", f"In programs that no earlier round had seen, {unseen}"]
+    return "\n".join(_and_unseen(results, "searches", "unseen")) + "\n"
+
+
+def _and_unseen(results: Path, name: str, unseen: str) -> list[str]:
+    lines, (first, *_) = (count(results / n, name.title()) for n in (name, unseen))
+    return [*lines, "", f"In programs that no earlier round had seen, {first}"]
+
+
+def tries(results: Path) -> str:
+    lines, became = _and_unseen(results, "tries", "unseen-tries"), Counter()
+    both = (_counted(results / name) for name in ("tries", "unseen-tries"))
+    for _, counted in chain(*both):
+        for each in (each for line in counted for each in line.get("tries", [])):
+            became[next(BECAME[part] for part in BECAME if part in each["says"])] += 1
+    *parts, last = [f"{became[what]} {what}" for what in BECAME.values()]
+    lines += [
+        "",
+        f"All of them together had {sum(became.values())} fixes: {', '.join(parts)} and {last}.",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -183,6 +209,7 @@ def _said(value: float, unit: str) -> str:
 def fill(page: str, results: Path) -> str:
     parts = (
         ("searches", searches),
+        ("tries", tries),
         ("rewinds", rewinds),
         ("comparison", comparison),
         ("numbers", table),

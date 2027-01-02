@@ -806,6 +806,8 @@ class Proxy:
         for branch, each in zip(names, tries, strict=True):
             if each.machine:
                 await self._keep(each, branch, cell, at + each.ran)
+        # Until then nobody can tell how much room they take.
+        await self._all_stored(STORE_LIMIT)
         if not self._tries:
             return "no fix held. Your notebook is as it was"
         return (

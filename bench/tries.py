@@ -48,10 +48,13 @@ def train(chain, rate, loss, limit):
         {fix}
         loss = after(loss, rate, chain, limit)
         seen.append([chain, rate, limit, loss])
+        report(loss)
         {end}
         time.sleep(0.01)
 def after(loss, rate, chain, limit):
     return min(loss * rate + chain % 7 / 10, limit)
+def report(loss):
+    loss = loss / 100
 seen = []
 train({seed}, 0.9, 1.0, 1e9)
 """,

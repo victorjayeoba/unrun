@@ -4,6 +4,7 @@ which answers in the middle of a cell too."""
 import asyncio
 import ctypes
 import dis
+import inspect
 import linecache
 import os
 import signal
@@ -18,6 +19,7 @@ import psutil
 from ipykernel.kernelapp import IPKernelApp
 
 LINE, CALLED = sys.monitoring.events.LINE, sys.monitoring.events.PY_START
+RETURNS = sys.monitoring.events.PY_RETURN
 DISABLE = sys.monitoring.DISABLE
 # 0, 1, 2 and 5 are kept for debuggers, coverage, profilers and optimizers.
 TOOL = 3
@@ -43,26 +45,69 @@ class Line(NamedTuple):
     trail: int = 0
 
 
+class Variables(NamedTuple):
+    """Those of the condition that a function calls its own."""
+
+    names: frozenset[str]
+    # Whether a function inside of it, or the one around it, has the same ones.
+    shared: bool
+    # From where to where a comprehension hides them behind one of its own.
+    hidden: tuple[tuple[int, int], ...]
+
+
+class Rises:
+    """When it became true. That counts once: what was false in other functions may be
+    true there next because of just that, as in the one that gets the loss returned."""
+
+    def __init__(self, was: dict, unseen: bool | None = None):
+        # As it was last in each function, and in each call that goes on.
+        self.was = dict(was)
+        # What it was where it has not been judged yet. None is as it was judged last.
+        self._unseen = unseen
+        # Where it became true the last time.
+        self.found: dict | None = None
+
+    def see(self, places: tuple, true: bool, last: bool | None) -> bool:
+        """The first of the places that is known says what it was."""
+        unseen = last if self._unseen is None else self._unseen
+        before = next((self.was[each] for each in places if each in self.was), unseen)
+        if became := true and not before:
+            self.was = dict.fromkeys(self.was, True)
+            if self._unseen is not None:
+                self._unseen = True
+        return became
+
+    def look(self) -> dict:
+        functions = {name: it for name, it in self.was.items() if type(name) is str}
+        return {"found": self.found, "true_in": functions}
+
+
 class Watch:
     """Holds the main thread at the user's lines, and judges a condition before each.
 
     A program that is held is the same in every copy of its machine. So what one copy
     finds after so many lines, another reaches after as many."""
 
-    def __init__(self, condition: str):
+    def __init__(self, condition: str, inside: bool = False):
         self.state = "armed"
+        # Whether the cell has begun long ago, so that some of it was not seen.
+        self._inside = inside
         self.condition = condition
         self._judge = Judge(condition)
-        # As it was judged last, and as it was last in each function, for which the same
-        # name may be another variable.
+        # As it was judged last.
         self._true: bool | None = None
-        self._true_in: dict = {}
+        # In a function that was not running when this was held, it may have been false or
+        # true before. The others are for that, and `unless` says where it matters.
+        self._rises = [Rises({})]
+        self._unless: list[str] = []
         self._main, self._process = threading.main_thread().ident, os.getpid()
         self._go = threading.Event()
         self._stop_at: int | None = None
         self._function = ""
         self._hold = self._stay = False
         self._fix = ""
+        # After how many lines that came.
+        self._fixed_at = -1
         # The function whose variables the fix is about. None when they are global.
         self._owner: str | None = None
         # What was no number before the fix, as in data that has gaps.
@@ -87,15 +132,14 @@ class Watch:
         # long it ran in all.
         self._since = self._watching = 0.0
         self._took: float | None = None
-        # Where it became true the last time.
-        self._found: dict | None = None
         self._values: dict = {}
         # Where the condition could be judged the last time.
         self._judged: tuple[dict, ...] = ()
         sys.monitoring.use_tool_id(TOOL, "unrun")
         sys.monitoring.register_callback(TOOL, LINE, self._line)
         sys.monitoring.register_callback(TOOL, CALLED, self._call)
-        sys.monitoring.set_events(TOOL, LINE | CALLED)
+        sys.monitoring.register_callback(TOOL, RETURNS, self._return)
+        sys.monitoring.set_events(TOOL, LINE | CALLED | RETURNS)
 
     def go(
         self,
@@ -116,7 +160,7 @@ class Watch:
         if self.state not in ("held", "found", "ready") or at != self._lines:
             return
         self._stop_at, self._hold, self._stay, self._fix = stop_at, hold, stay, fix
-        if function:
+        if stop_at is not None:
             self._function, self._owner = function, owner
         if at == 0:
             self._meet = meet
@@ -140,8 +184,7 @@ class Watch:
         if self.state != "stopped":
             self._lines += 1
             if not self._owner:
-                function = self._last_of_cell.file, "<module>"
-                self._see(names, names, function, self._last_of_cell)
+                self._see(names, {}, (None,), "", self._last_of_cell)
             self._halt("over")
         self._values = self._values or self._latest()
         self._judged = ()
@@ -154,15 +197,16 @@ class Watch:
             "ended": self._ended,
             "trouble": self._trouble,
             "error": self._judge.error,
-            "true": self._true,
+            "lines": self._lines,
             "trail": self._trail,
             "ran": self._ran(),
             "place": self._place,
             "met": self._as_it_is()
             if self._meet == ANYWHERE
             else self._met or self._met_after,
-            "found": self._found,
             "values": self._values or self._latest(),
+            **self._as_it_is(),
+            "true": self._true,
         }
 
     def _latest(self) -> dict[str, str]:
@@ -171,7 +215,13 @@ class Watch:
     def _as_it_is(self, names: dict | None = None) -> dict:
         """Also outside of the function that it is in, like the next cell sees it."""
         outside = names is not None and self._judge.of(names, names)
-        return {"true": bool(self._true or outside), "found": self._found}
+        first, *others = self._rises
+        return {
+            "true": bool(self._true or outside),
+            **first.look(),
+            "unless": list(self._unless),
+            "else": [each.look() for each in others],
+        }
 
     def _ran(self) -> float:
         if self._took is not None or not self._since:
@@ -187,39 +237,62 @@ class Watch:
         self.state = state
         self._go.wait()
 
-    def _see(self, names: dict, own: dict, function, last: Line, owner=None) -> bool:
+    def _see(
+        self, names, own, places: tuple, function: str, last: Line, caller=None
+    ) -> bool:
         """Whether it became true, which the line before this one did. That one began
         before all that it has called."""
         true = self._judge.of(names, own)
-        if true is not None:
-            self._judged = names, own
-            # A loss that is no number any more has not become better.
-            true = true or bool(self._fix and self._judge.gaps(names, own) - self._gaps)
-        # A function that has not been judged since it last became true may see just that.
-        before = self._true_in.get(function, self._true)
-        became = bool(true) and not before
-        if became:
-            self._true_in = {each: it for each, it in self._true_in.items() if it}
-        if true is not None:
-            self._true = self._true_in[function] = true
-        if became:
-            known = last.after is not None
-            self._found = {
-                "lines": self._lines,
-                "began": last.after if known else self._lines - 1,
-                "trail": last.trail if known else self._trail,
-                "function": function[1],
-                "owner": owner,
-                "line": last.number,
-                "source": linecache.getline(*last[:2]).strip(),
-                "values": self._judge.values(names, own),
-            }
-        return became
+        if true is None:
+            return False
+        owner, asks, passed = places[-1], places, False
+        if caller and owner:
+            # What it gets is no news if it was true where it comes from, or in the call
+            # before this one, whatever that did to it.
+            asks = (f"{owner}()",)
+            places = *asks, *places
+            passed = true and (
+                (self._true and self._judge.same((names, own), self._judged))
+                or any(self._rises[0].was.get(id(frame)) for frame, _ in _stack(caller))
+            )
+        self._judged = names, own
+        # A loss that is no number any more has not become better.
+        true = true or bool(self._fix and self._judge.gaps(names, own) - self._gaps)
+        is_new = not any(each in self._rises[0].was for each in asks)
+        if true and is_new and not passed and len(self._rises) > 1:
+            self._unless.append(asks[-1])
+        became = [
+            not passed and rises.see(asks, true, self._true) for rises in self._rises
+        ]
+        for rises in self._rises:
+            rises.was |= dict.fromkeys(places, true)
+        self._true = true
+        if not any(became):
+            return False
+        known = last.after is not None
+        found = {
+            "lines": self._lines,
+            "began": last.after if known else self._lines - 1,
+            "trail": last.trail if known else self._trail,
+            # In which function that line is, if it is not where a copy stops.
+            "function": "" if known else function,
+            "owner": owner,
+            "line": last.number,
+            "source": linecache.getline(*last[:2]).strip(),
+            "values": self._judge.values(names, own),
+        }
+        for rises, it_did in zip(self._rises, became, strict=True):
+            if it_did:
+                rises.found = found
+        return True
 
     def _go_on(self, frame) -> None:
         place = _frame_of(self._function, frame)
-        self._gaps = self._judge.gaps(place.f_globals, place.f_locals)
-        self._true_in = {_function(place.f_code): True}
+        places, own = self._judge.about(place)
+        is_owner = places and places[-1] == self._owner
+        self._gaps = self._judge.gaps(place.f_globals, own) if is_owner else set()
+        self._fixed_at = self._lines
+        self._rises, self._unless = [Rises({self._owner: True})], []
         self._true = True
         self._values, self._took, self._watching = {}, None, 0.0
         self._since = time.perf_counter()
@@ -238,6 +311,30 @@ class Watch:
             if self._comes_by(frame, frame.f_lineno):
                 self._met = self._as_it_is(frame.f_globals)
         return None
+
+    def _return(self, code, *_):
+        """The last line of a function has no other after it. What that did to a variable
+        which others see too would seem to be the work of the line that called it."""
+        if not _is_users(code):
+            return DISABLE
+        began, frame = time.perf_counter(), sys._getframe(1)
+        last = self._last_lines.get(id(frame))
+        # A fix may come when that line has done its part already.
+        is_due = self.state == "running" and self._lines != self._fixed_at
+        if last and is_due and self._is_mine():
+            places, own = self._judge.about(frame)
+            is_meant = places and len(places) == 1 and self._is_for(places[-1])
+            if is_meant and code.co_name != "<module>":
+                names, function = frame.f_globals, code.co_qualname
+                if self._see(names, own, places, function, last) and self._hold:
+                    self._wait("found")
+                    began = time.perf_counter()
+        self._watching += time.perf_counter() - began
+        return None
+
+    def _is_for(self, owner: str | None) -> bool:
+        """Whether it is to be judged there. A fix is only for one of them."""
+        return self._stop_at is None and (not self._fix or owner == self._owner)
 
     def _called_from(self, frame) -> Line | None:
         """The line of the user's that called this, maybe by way of a library. The event
@@ -269,10 +366,14 @@ class Watch:
             # The user's code may have caught the one before.
             raise Stopped
         called, self._called = self._called, False
-        names, own = frame.f_globals, frame.f_locals
+        names = frame.f_globals
         if self.state == "armed":
-            self._true_in = self._judge.around(frame)
-            self._true = next(iter(self._true_in.values()), None)
+            was, self._judged = self._judge.around(frame)
+            self._true = next(iter(was.values()), None)
+            was.setdefault(None, self._true)
+            self._rises = [Rises(was)]
+            if self._inside:
+                self._rises += Rises(was, unseen=False), Rises(was, unseen=True)
             stack = _stack(frame)
             self._last_of_cell = Line(code.co_filename, number, 0)
             for each, line in reversed(stack):
@@ -286,19 +387,21 @@ class Watch:
             began = time.perf_counter()
         else:
             self._lines += 1
-            function = _function(code)
             here = Line(code.co_filename, number, self._lines - 1, self._trail)
             before = last = self._last_lines.get(id(frame), here)
             if code.co_name == "<module>":
                 before = last = self._last_of_cell
             elif called:
                 last = self._called_from(frame) or self._last_of_cell
-            owner = _outermost(self._judge.owner(frame))
-            meant = self._judge.is_meant(frame, own)
-            if self._fix and owner != self._owner:
-                meant = False
-            if self._stop_at is None and meant:
-                if self._see(names, own, function, last, owner) and self._hold:
+            if called:
+                for rises in self._rises:
+                    # It may be known from a call that is over.
+                    rises.was.pop(id(frame), None)
+            places, own = self._judge.about(frame)
+            if places and self._is_for(places[-1]):
+                function, caller = code.co_qualname, frame.f_back if called else None
+                became = self._see(names, own, places, function, last, caller)
+                if became and self._hold:
                     self._wait("found")
             self._trail = (self._trail * 31 + number) % 2**32
             here = Line(code.co_filename, number, self._lines, self._trail)
@@ -310,9 +413,11 @@ class Watch:
             elif self._comes_by(frame, before.number):
                 self._met_after = self._as_it_is(names)
         if self._lines == self._stop_at:
-            self._true = self._judge.of(names, own)
-            seen = _frame_of(self._function, frame)
-            self._values = self._judge.values(seen.f_globals, seen.f_locals)
+            self._true = self._judge.of(names, self._judge.about(frame)[1])
+            self._values = self._judge.before(
+                _frame_of(self._function, frame), self._owner
+            )
+            self._judged = ()
             if not self._stay:
                 self._halt("stopped")
                 raise Stopped
@@ -331,39 +436,86 @@ class Judge:
         self._code = compile(condition, "<condition>", "eval")
         loads = dis.get_instructions(self._code)
         self._names = {each.argval for each in loads if each.opname == "LOAD_NAME"}
+        self._known: dict[int, tuple] = {}
         # Why it could not be judged, until it could be for the first time.
         self.error: str | None = ""
 
-    def around(self, frame) -> dict[tuple[str, str], bool]:
-        """In each of the user's functions that has the names, the innermost first."""
-        found = {}
+    def around(self, frame) -> tuple[dict, tuple]:
+        """In each of the user's functions that has the names, the innermost first, and
+        what they are there."""
+        found, names = {}, ()
         while frame:
-            if _is_users(frame.f_code) and self.is_meant(frame, frame.f_locals):
-                true = self.of(frame.f_globals, frame.f_locals)
+            if _is_users(frame.f_code):
+                places, own = self.about(frame)
+                true = self.of(frame.f_globals, own) if places else None
                 if true is not None:
-                    found.setdefault(_function(frame.f_code), true)
+                    names = names or (frame.f_globals, own)
+                    for place in places:
+                        found.setdefault(place, true)
             frame = frame.f_back
-        return found
+        return found, names
 
-    def owner(self, frame):
-        """The user's function that calls one of the names its own: this one, or else one
-        that called it. None when all of them are global."""
+    def about(self, frame) -> tuple[tuple | None, dict]:
+        """Whose variables the names are there, and their values, if they are its own: of
+        this call and of this function, or of all that share them, or None for global
+        ones. No place at all where they mean something else, as in a function that the
+        one with the loss has called, or have no value yet."""
+        owner = self._owner(frame)
+        if not owner:
+            return (None,), {}
+        names, shared, hidden = self._own(frame.f_code)
+        values = frame.f_locals
+        own = {name: values[name] for name in names if name in values}
+        if (
+            owner is not frame
+            or len(own) < len(names)
+            or any(first < frame.f_lasti <= last for first, last in hidden)
+        ):
+            return None, own
+        function = self._name_of(frame)
+        return (function,) if shared else (id(frame), function), own
+
+    def before(self, frame, owner: str | None) -> dict[str, str]:
+        """The values of the names before the line, if they are those of that function."""
+        place = self._owner(frame)
+        if self._name_of(place) != owner:
+            return {}
+        outside = frame.f_globals
+        if not place:
+            return self.values(outside)
+        others = self._names - self._own(place.f_code).names
+        outside = {name: outside[name] for name in others if name in outside}
+        return self.values(outside, self.about(place)[1])
+
+    def _owner(self, frame):
+        """The user's function that calls the names its own: this one, or else one that
+        called it. None when all of them are global."""
+        owner, most = None, frozenset()
         while frame and frame.f_code.co_name != "<module>":
-            if _is_users(frame.f_code) and self._own(frame.f_code):
-                return frame
+            if _is_users(frame.f_code) and self._own(frame.f_code).names > most:
+                owner, most = frame, self._own(frame.f_code).names
             frame = frame.f_back
-        return None
+        return owner
 
-    def is_meant(self, frame, own: dict) -> bool:
-        """Whether the names are about the same there. A function may see a variable from
-        outside where the one that called it has its own of that name, and where it has
-        not given its own a value yet."""
-        owner = self.owner(frame)
-        return not owner or owner is frame and self._own(frame.f_code) <= own.keys()
+    def _name_of(self, frame) -> str | None:
+        """Functions inside of each other may share a variable."""
+        if not frame:
+            return None
+        name = frame.f_code.co_qualname
+        shared = self._own(frame.f_code).shared
+        return name.split(".<locals>.")[0] if shared else name
 
-    def _own(self, code) -> set[str]:
-        own = code.co_varnames + code.co_cellvars + code.co_freevars
-        return self._names.intersection(own)
+    def _own(self, code) -> Variables:
+        # By its id, for a code object is slow to compare. It is kept, so that is its own.
+        if id(code) not in self._known:
+            self._known[id(code)] = code, _variables(code, self._names)
+        return self._known[id(code)][1]
+
+    def same(self, here: tuple, there: tuple) -> bool:
+        one, other = self._found(*here), self._found(*there)
+        return one.keys() == other.keys() and all(
+            _is_same(one[name], other[name]) for name in one
+        )
 
     def of(self, names: dict, own: dict) -> bool | None:
         try:
@@ -465,7 +617,7 @@ class Guest:
                 # What gets no answer in time is asked again, so it may come twice. One
                 # from somebody else is new: this kernel may be what a search left.
                 if self._watched_by != parent["header"]["session"]:
-                    self._watch = Watch(condition)
+                    self._watch = Watch(condition, more.get("inside", False))
                     self._watched_by = parent["header"]["session"]
                     if more.get("inside") and not self._in_cell:
                         self._watch.end(self._kernel.shell.user_ns)
@@ -499,7 +651,7 @@ class Guest:
     def _judge_now(self, judge: Judge) -> dict:
         frame = sys._current_frames().get(threading.main_thread().ident)
         place = self._stopped_at
-        true = next(iter(judge.around(frame).values()), None)
+        true = next(iter(judge.around(frame)[0].values()), None)
         if true is None:
             names = self._kernel.shell.user_ns
             true = judge.of(names, names)
@@ -520,24 +672,31 @@ class Names(ChainMap):
     called it. What is new is for the fix alone."""
 
     def __init__(self, frames: list):
-        super().__init__(*(frame.f_locals for frame in frames), {})
+        self._frames = frames
+        # A task has no module around it, and its function has the globals all the same.
+        places = [frame.f_locals for frame in frames]
+        super().__init__(*places, frames[0].f_globals, {})
 
     def __setitem__(self, name, value):
-        next((each for each in self.maps if name in each), self.maps[-1])[name] = value
+        for frame in self._frames:
+            # These are as of now, for the one before may have changed what both share.
+            if name in (own := frame.f_locals):
+                own[name] = value
+                if sys.version_info < (3, 13):
+                    # Until then it is a copy of what a function calls its own.
+                    ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(frame), 0)
+                return
+        outside, new = self.maps[-2:]
+        (outside if name in outside else new)[name] = value
 
 
 def _change(frame, fix: str) -> None:
     code = compile(fix, "<fix>", "exec")
-    frames = [each for each, _ in _stack(frame) if _is_users(each.f_code)]
-    names = Names(frames)
+    names = Names([each for each, _ in _stack(frame) if _is_users(each.f_code)])
     changes = {p.argval for p in dis.get_instructions(code) if p.opname == "STORE_NAME"}
     if changes and not changes & names.keys():
         raise NameError(f"there is no {' or '.join(sorted(changes))} to change")
     exec(code, frame.f_globals, names)
-    if sys.version_info < (3, 13):
-        # Until then these are copies of what a function calls its own.
-        for each in frames:
-            ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(each), 0)
 
 
 def _stack(frame) -> list:
@@ -578,14 +737,42 @@ def _where(stack: list) -> list | None:
     return [*places[0][:2], zlib.crc32(repr(places[:of_cell]).encode())]
 
 
-def _function(code) -> tuple[str, str]:
-    """Not the code object, for each statement of a cell has one of its own."""
-    return code.co_filename, code.co_qualname
+def _variables(code, wanted: set[str]) -> Variables:
+    """Those of a lambda or a comprehension do not count. Since Python 3.12 it lists the
+    ones of a comprehension with those of the function that it is in."""
+    shared = wanted.intersection(code.co_cellvars + code.co_freevars)
+    if code.co_name.startswith("<"):
+        return Variables(frozenset(shared), True, ())
+    args, *more = inspect.getargs(code)
+    own, hidden = wanted.intersection([*args, *more]) | shared, []
+    for name in wanted.intersection(code.co_varnames):
+        steps = [each for each in dis.get_instructions(code) if _is_about(each, name)]
+        puts = [each for each in steps if each.opname.startswith(("STORE", "DELETE"))]
+        saves = {
+            each.offset: each.positions
+            for each in steps
+            if each.opname == "LOAD_FAST_AND_CLEAR"
+        }
+        spans = []
+        for first, positions in saves.items():
+            ends = (put.offset for put in puts if put.positions == positions)
+            last = next((end for end in ends if end > first), len(code.co_code))
+            spans.append((first, last))
+        if any(
+            put.positions not in saves.values()
+            and not any(first < put.offset < last for first, last in spans)
+            for put in puts
+        ):
+            own.add(name)
+        if name in own:
+            hidden += spans
+    return Variables(frozenset(own), bool(shared), tuple(hidden))
 
 
-def _outermost(frame) -> str | None:
-    """The function in which that of the frame was defined, which can share a variable."""
-    return frame and frame.f_code.co_qualname.split(".<locals>.")[0]
+def _is_about(step: dis.Instruction, name: str) -> bool:
+    """Since Python 3.13 one may be about two names."""
+    both = step.argval if isinstance(step.argval, tuple) else (step.argval,)
+    return "_FAST" in step.opname and name in both
 
 
 def _frame_of(function: str, frame):
@@ -599,6 +786,14 @@ def _frame_of(function: str, frame):
 def _is_own(task: asyncio.Task) -> bool:
     code = getattr(task.get_coro(), "cr_code", None)
     return bool(code) and any(part in code.co_filename for part in OWN_TASKS)
+
+
+def _is_same(one, other) -> bool:
+    """The same object, or the same number, as `float(loss)` is."""
+    try:
+        return one is other or float(one) == float(other)
+    except Exception:
+        return False
 
 
 def _is_data(value) -> bool:

@@ -45,10 +45,13 @@ def train(chain):
         chain = turn(chain, step)
         value = measure(chain, step)
         seen.append(chain)
+        report(value)
         {end}
         time.sleep(0.02)
 def measure(chain, step):
     return plan[step] + chain % 5
+def report(value):
+    value = value / 100
 train(chain)
 """,
         "value > 10",

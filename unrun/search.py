@@ -29,6 +29,8 @@ NO_NETWORK = 30
 ANYWHERE = ""
 # Seconds that all of it may take.
 SEARCH_LIMIT = 600
+# What a copy says that has not seen anything.
+NOTHING = {"found": None, "true_in": {}, "unless": []}
 
 
 class Died(VmError):
@@ -168,10 +170,11 @@ class Search:
                         if older < len(stretches):
                             look = asyncio.create_task(self._look_through(older))
                             self._looks.append(look)
-                    if found := await self._looks[n]:
+                    await self._looks[n]
+                    if found := self._last_rise(n):
                         for older in self._looks[n + 1 :]:
                             older.cancel()
-                        return await self._go_before(stretches[n], *found)
+                        return await self._go_before(*found)
         except TimeoutError:
             raise VmError(
                 f"not found within {SEARCH_LIMIT // 60} minutes. A time like %unrun 30s "
@@ -191,27 +194,53 @@ class Search:
     def _why_not(self) -> str:
         if self._error:
             return f"{self._condition} cannot be judged: {self._error}"
-        if self._next[-1].result().true:
+        oldest = self._looks[-1].result()[1]
+        if self._next[-1].result().true or oldest["unless"]:
             return f"{self._condition} was true at the oldest snapshot already"
         return (
             f"{self._condition} never became true in what the snapshots reach back to"
         )
 
-    async def _look_through(self, n: int) -> tuple[str, dict] | None:
-        """A point from the start of the stretch, and what was found so many lines
-        later."""
+    def _last_rise(self, last: int) -> tuple[Stretch, str, dict] | bool | None:
+        """In the stretches until that one, if there is any. False when an older one has
+        to say first. A copy from the middle of a cell cannot know how true it was in a
+        function that was not running there, which may be called once for each step."""
+        rise, was, is_oldest = None, {}, last == len(self._stretches) - 1
+        begun = False
+        for n in range(last, -1, -1):
+            point, said = self._looks[n].result()
+            if self._stretches[n].frames:
+                was, begun = {}, True
+            names = said["unless"]
+            known = [was[name] for name in names if name in was]
+            if any(known) or is_oldest and not begun and len(known) < len(names):
+                said = said["else"][1]
+            elif names and len(known) == len(names):
+                said = said["else"][0]
+            elif names and not begun:
+                rise = False
+                continue
+            if said["found"]:
+                rise = self._stretches[n], point, said["found"]
+                # That counts once, in those which it has not seen too.
+                was = dict.fromkeys(was, True)
+            was = was | said["true_in"]
+        return rise
+
+    async def _look_through(self, n: int) -> tuple[str | None, dict]:
+        """A point from the start of the stretch, and what was seen from there on."""
         try:
             return await self._run_again(n)
         except Died:
             if self._stretches[n].died:
-                return None
+                return None, NOTHING
             raise
         finally:
             if not self._next[n + 1].done():
                 unseen = 0.0 if self._stretches[n].frames else inf
                 self._next[n + 1].set_result(Start(None, unseen=unseen))
 
-    async def _run_again(self, n: int) -> tuple[str, dict] | None:
+    async def _run_again(self, n: int) -> tuple[str | None, dict]:
         stretch, clock = self._stretches[n], asyncio.get_running_loop().time
         began, inside = clock(), not stretch.frames
         copy = await self._start_copy(stretch.point.id)
@@ -227,7 +256,7 @@ class Search:
             # It may be past the end already, if the notebook was stopped there.
             if held["state"] == "over" or unseen > stretch.seconds:
                 self._learn(held)
-                return None
+                return None, NOTHING
             self._next[n + 1].set_result(Start(held["true"], place, unseen))
             # The copy stands still, so all that start from this point go the same way.
             point = await self._make_or_undo(
@@ -248,30 +277,27 @@ class Search:
             dies = self._stretches[max(last - 1, 0)].died
             log.debug("search %d: goes to %s", n, end)
             await copy.ask("go", at=0, hold=dies, meet=end.place)
-            found = await self._follow(copy, seconds + end.unseen, end, dies)
-            log.debug("search %d: found %s", n, found)
-            return (point, found) if found else None
+            said = await self._follow(copy, seconds + end.unseen, end, dies)
+            log.debug("search %d: says %s", n, said)
+            return point, said
         finally:
             await self._remove_copy(copy)
 
-    async def _follow(
-        self, copy: Copy, seconds: float, end: Start, dies: bool
-    ) -> dict | None:
+    async def _follow(self, copy: Copy, seconds: float, end: Start, dies: bool) -> dict:
         """To the end of the stretch. The last time it became true counts, and in the
         end it has to be as true as it was then."""
-        found = None
+        seen = NOTHING
         while True:
             try:
-                said = await copy.ask("look")
+                said = seen = await copy.ask("look")
                 self._learn(said)
-                found = said["found"]
                 if said["state"] == "found":
                     # It may die on the next line, so it stood still to say this.
-                    await copy.ask("go", at=found["lines"], hold=True)
+                    await copy.ask("go", at=said["lines"], hold=True)
                     continue
             except Died:
                 if dies:
-                    return found
+                    return seen
                 raise
             over = said["state"] == "over"
             # Not each program comes by the same place again.
@@ -280,12 +306,12 @@ class Search:
             there = said["met"] and (over or late or said["ran"] >= seconds)
             if there:
                 # It may have changed since then.
-                said, found = said["met"], said["met"]["found"]
-            true = bool(said["true"])
+                seen = said["met"]
+            true = bool(seen["true"])
             if over and not (there or end.unseen) and end.true not in (None, true):
                 raise self._differs()
             if (over or there) and (true or not end.true):
-                return found
+                return seen
             if over or late:
                 raise self._differs()
             await asyncio.sleep(LOOK_AGAIN if dies else LOOK_EVERY)

@@ -1,5 +1,6 @@
 """The part of unrun that runs inside the kernel, in real kernels on this computer."""
 
+import textwrap
 import time
 import zlib
 
@@ -161,8 +162,7 @@ def found_and_stopped(kernel, condition, code):
         until(client, "held")
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
-    stop = {"stop_at": found["began"], "function": found["function"]}
-    ask(second, "go", at=0, **stop)
+    go_to(second, found)
     stopped = until(second, "stopped")
     assert reply_for(second, second.cell)["ename"] == "Stopped"
     return found, stopped, second
@@ -251,9 +251,217 @@ def train(rate):
 @pytest.mark.parametrize("outside", [0.5, 50.0])
 def test_a_name_without_a_value_yet_is_not_the_one_outside(kernel, outside):
     code = f"loss = {outside}\n{HAS_NONE_YET}\ndone = train(1.5)"
-    found, _, _ = found_and_stopped(kernel, "loss > 10", code)
+    found, stopped, _ = found_and_stopped(kernel, "loss > 10", code)
     assert found["source"] == "loss = after"
-    assert found["values"] == {"loss": "11.39"}
+    assert (found["values"], stopped["values"]) == ({"loss": "11.39"}, {})
+
+
+# What is beside the line that did it, and could be taken for it.
+MISLEADS = {
+    "a function that scales its argument": """
+def report(loss):
+    loss = loss / 100
+    shown.append(loss)
+def train():
+    loss = 1.0
+    for step in range(12):
+        loss = loss * 1.5
+        report(loss)
+        report(float(loss))
+        report(round(loss, 1))
+shown = []
+train()""",
+    "an array that is scaled in a copy": """
+def forward(loss):
+    loss = loss / loss.max()
+    return loss
+loss = np.ones(3)
+for step in range(12):
+    loss = loss * 1.5
+    forward(loss)""",
+    "a comprehension": """
+def train():
+    global loss
+    loss = 1.0
+    for step in range(8):
+        loss = loss * 1.5
+        seen.append(loss)
+    return max([loss for loss in seen])
+seen = []
+done = train()
+step = 1""",
+    "a comprehension around it": """
+def learn():
+    global loss
+    loss = loss * 1.5
+    seen.append(loss)
+def train():
+    for step in range(8):
+        learn()
+    return max(
+        [
+            loss * 2
+            for loss in seen
+        ]
+    )
+loss, seen = 1.0, []
+done = train()
+step = 1""",
+    "a comprehension of several lines": """
+def train():
+    loss, seen = 1.0, [30.0, 2.0, 40.0]
+    for step in range(8):
+        loss = loss * 1.5
+        [
+            loss
+            for loss
+            in seen
+        ]
+train()""",
+    "a lambda": """
+def train():
+    loss = 1.0
+    for step in range(8):
+        loss = loss * 1.5
+        sorted([30, 2, 40], key=lambda loss: -loss)
+train()""",
+    "another call that goes on": """
+def train(loss, rate):
+    while True:
+        loss = loss * 1.5
+        yield loss * rate
+good, bad = train(1e-3, 1), train(1.0, 1)
+for step in range(8):
+    next(good)
+    next(bad)
+    next(good)""",
+    "a class": """
+loss = 1.0
+for step in range(8):
+    loss = loss * 1.5
+loss = loss / 100
+loss = 1.0
+for step in range(8):
+    loss = loss * 1.5
+class Settings:
+    loss = 0
+    other = 1
+step = 1""",
+    "a nested function with its own": """
+def train():
+    def check():
+        loss = 99.0
+        return loss
+    loss = 1.0
+    check()
+    for step in range(8):
+        loss = loss * 1.5
+        check()
+        str(loss)
+train()""",
+}
+
+
+@pytest.mark.parametrize("outside", [0.5, 50.0])
+@pytest.mark.parametrize("code", MISLEADS.values(), ids=MISLEADS)
+def test_what_has_the_same_name_does_not_mislead(kernel, code, outside):
+    """One of the same name may be left from an earlier cell too."""
+    code = f"import numpy as np\nloss = {outside}{code}"
+    condition = "np.max(loss) > 10" if "np.ones" in code else "loss > 10"
+    found, _, _ = found_and_stopped(kernel, condition, code)
+    assert found["source"] == "loss = loss * 1.5"
+    assert "11.39" in found["values"]["loss"]
+
+
+@pytest.mark.parametrize("word", ["global", "nonlocal"])
+def test_the_last_line_of_a_function_may_do_it(kernel, word):
+    """Nobody else would say so before the line that called it is done."""
+    code = (
+        "def train():\n"
+        f"    {word} loss\n"
+        "    rate = 1.5\n"
+        "    loss = loss * rate\n"
+        "for step in range(8):\n"
+        "    train()\n"
+    )
+    if word == "nonlocal":
+        code = "def main():\n    loss = 1.0\n" + textwrap.indent(code, "    ")
+        code += "main()"
+    client = ready(kernel, "loss > 10", f"loss = 1.0\n{code}")
+    assert client.found["source"] == "loss = loss * rate"
+    assert go_on_with(client, "rate = 1e-9", "found", "over")["state"] == "over"
+
+
+def test_a_loss_that_had_no_value_yet_is_not_an_old_one_of_the_notebook(kernel):
+    code = (
+        "def grow(before):\n"
+        "    after = before * 1.5\n"
+        "    loss = after\n"
+        "    return loss\n"
+        "def train():\n"
+        "    now = 1.0\n"
+        "    for step in range(8):\n"
+        "        now = grow(now)\n"
+        "train()"
+    )
+
+    def used():
+        client = kernel()
+        run(client, "loss = 0.5")
+        return client
+
+    client = ready(used, "loss > 10", code)
+    assert client.found["source"] == "loss = after"
+    assert ask(client, "look")["values"] == {}
+
+
+def test_a_condition_may_have_names_of_several_functions(kernel):
+    code = (
+        "def train():\n"
+        "    loss = 1.0\n"
+        "    for step in range(12):\n"
+        "        loss = loss * 1.3\n"
+        "        log(step)\n"
+        "def log(step):\n"
+        "    return str(step)\n"
+        "loss = 50\n"
+        "train()"
+    )
+    found, _, _ = found_and_stopped(kernel, "loss > 10 and step > 3", code)
+    assert found["source"] == "loss = loss * 1.3"
+
+
+@pytest.mark.parametrize("first, was", [(20, True), (1, False)])
+def test_what_it_could_not_see_from_where_it_was_held(kernel, first, was):
+    """Between two calls the function has no loss. So a copy that begins there cannot know
+    whether it was high before, but one that went until there does."""
+    code = (
+        "import time\n"
+        "def step(n):\n"
+        "    loss = 20 if n else first\n"
+        "    return loss\n"
+        f"first = {first}\n"
+        "for n in range(2):\n"
+        "    step(n)\n"
+        "    time.sleep(1)"
+    )
+    older, newer = kernel(), kernel()
+    ask(older, "watch", condition="loss > 10")
+    newer.cell = start(newer, code)
+    time.sleep(0.5)
+    ask(newer, "watch", condition="loss > 10", inside=True)
+    place = until(newer, "held")["place"]
+    ask(newer, "go", at=0)
+    said = until(newer, "over")
+    assert said["found"]["source"] == "loss = 20 if n else first"
+    assert said["unless"] == ["step"]
+    assert [bool(each["found"]) for each in said["else"]] == [True, False]
+    older.cell = start(older, code)
+    until(older, "held")
+    ask(older, "go", at=0, meet=place)
+    met = until(older, "over")["met"]
+    assert met["true_in"]["step"] is was
+    assert bool(met["found"]) is was and not met["unless"]
 
 
 def test_a_running_cell_is_judged_by_what_its_function_calls_its_own(kernel):
@@ -359,7 +567,8 @@ def test_one_copy_meets_the_place_where_another_was_held(kernel):
     ask(first, "go", at=0, meet=held["place"])
     assert not ask(first, "look")["met"]
     time.sleep(1.5)
-    assert ask(first, "look")["met"] == {"true": False, "found": None}
+    met = ask(first, "look")["met"]
+    assert (met["true"], met["found"]) == (False, None)
 
 
 def test_a_cell_is_not_seen_as_it_goes_from_one_step_to_the_next(kernel):
@@ -599,7 +808,7 @@ def test_the_event_loop_may_call_the_users_code(kernel):
     cell = start(client, "loss = 1\nawait asyncio.gather(train())\ndone = True")
     until(client, "held")
     ask(client, "go", at=0)
-    assert until(client, "over")["found"]["source"] == "await asyncio.gather(train())"
+    assert until(client, "over")["found"]["source"] == "loss = 20"
     assert reply_for(client, cell)["status"] == "ok"
 
 
@@ -718,15 +927,15 @@ def ready(kernel, condition, code):
         until(client, "held")
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
-    second.at = found["began"]
-    go_to(second, found)
+    second.found, second.at = found, found["began"]
+    go_to(second, found, stay=True)
     assert until(second, "ready")["trail"] == found["trail"]
     return second
 
 
-def go_to(client, found):
+def go_to(client, found, stay=False):
     where = {name: found[name] for name in ("function", "owner")}
-    ask(client, "go", at=0, stop_at=found["began"], stay=True, **where)
+    ask(client, "go", at=0, stop_at=found["began"], stay=stay, **where)
 
 
 def go_on_with(client, fix, *states):
@@ -817,11 +1026,43 @@ def test_a_fix_changes_the_function_that_has_the_loss(kernel):
     first, second = clients
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
-    go_to(second, found)
+    go_to(second, found, stay=True)
     until(second, "ready")
     second.at = found["began"]
     assert not go_on_with(second, "rate = 1e-9", "over")["true"]
     assert run(second, "print(rate, loss < 1)") == "1e-09 True"
+
+
+def test_a_fix_is_for_the_call_that_the_line_is_in(kernel):
+    code = (
+        "def visit(loss, rate, depth):\n"
+        "    seen.append(loss)\n"
+        "    if depth:\n"
+        "        walk(loss, rate, depth)\n"
+        "def walk(before, rate, depth):\n"
+        "    visit(before * rate, rate, depth - 1)\n"
+        "seen = []\n"
+        "visit(1.0, 2.0, 8)"
+    )
+    client = ready(kernel, "loss > 10", code)
+    assert not go_on_with(client, "rate = 0.5", "over")["true"]
+    assert run(client, "print(seen[3:6])") == "[8.0, 4.0, 2.0]"
+
+
+def test_a_fix_changes_a_global_from_a_task(kernel):
+    code = (
+        "import asyncio\n"
+        "async def train():\n"
+        "    loss = 1.0\n"
+        "    for step in range(30):\n"
+        "        loss = loss * rate\n"
+        "        seen.append(loss)\n"
+        "rate, seen = 1.5, []\n"
+        "await asyncio.gather(train())"
+    )
+    client = ready(kernel, "loss > 10", code)
+    assert not go_on_with(client, "rate = 0.5", "over")["true"]
+    assert run(client, "print(rate, seen[-1] < 1)") == "0.5 True"
 
 
 def test_a_fix_changes_each_name_where_it_is(kernel):
@@ -861,9 +1102,14 @@ train(1.5)
 """
 
 
+@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("rate, held", [(0.5, True), (1.1, False)])
-def test_a_fix_is_judged_by_the_loss_that_it_was_made_for(kernel, rate, held):
-    client = ready(kernel, "loss > 10", HAS_ANOTHER_OUTSIDE)
+def test_a_fix_is_judged_by_the_loss_that_it_was_made_for(kernel, rate, held, nested):
+    code = HAS_ANOTHER_OUTSIDE
+    if nested:
+        inside = "    def check():\n        loss = 99.0\n        return loss\n"
+        code = code.replace("    loss = 1.0\n", f"{inside}    loss = 1.0\n")
+    client = ready(kernel, "loss > 10", code)
     said = go_on_with(client, f"rate = {rate}", "over" if held else "found")
     if held:
         assert not said["true"] and said["found"] is None
@@ -975,6 +1221,13 @@ def test_what_was_no_number_before_does_not_count(kernel):
     )
     client = ready(kernel, "np.nanmax(prices) > 10", code)
     assert not go_on_with(client, "rate = 0.1", "over")["true"]
+
+
+def test_only_its_own_gaps_do_not_count(kernel):
+    """The loss outside is from a training that broke, and no number."""
+    code = f"loss = float('nan')\n{HAS_NONE_YET}\ndone = train(1.5)"
+    client = ready(kernel, "loss > 10", code)
+    assert go_on_with(client, "after = float('nan')", "found", "over")["true"]
 
 
 def test_a_fix_that_fails_is_told(kernel):

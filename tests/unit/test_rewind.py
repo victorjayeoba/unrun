@@ -6,6 +6,8 @@ from helpers import connect_client, reply_for, run, start
 from test_proxy import SLEEP, eventually, outputs
 
 from unrun import proxy as proxy_module
+from unrun.search import Found
+from unrun.tries import Tries, Try
 from unrun.vm import VmError
 
 COUNT = "import time\nwhile True:\n    print('from the past'); time.sleep(0.01)"
@@ -288,6 +290,38 @@ def test_a_search_in_a_running_cell_takes_room_of_its_own(
     reply_for(client, cell)
     said = run(client, "b = 2")
     assert ("cannot go back into cell 2 any more" in said) == bool(theirs)
+
+
+def test_the_room_of_the_branches_of_a_try_is_their_own(
+    client, fake, tree, monkeypatch
+):
+    """virtax stores them after it has answered."""
+    run(client, "import time; time.sleep(1)")
+    before, settle = inside(tree), fake.settle
+    assert before
+
+    async def find(self, condition, stretches, now):
+        return Found("m0", stretches[0], 1, 0.1, "line 1: x")
+
+    async def go_on(self, found, fixes):
+        start_from, point = fake.start_from, found.stretch.point.id
+        self.tries = [Try(fixes[0], says="ended")]
+        self.tries[0].machine = await self._make(start_from, point, "k-search", True)
+        return self.tries
+
+    def takes_room(point):
+        time.sleep(0.5)
+        fake.used = 0.2
+        return settle(point)
+
+    monkeypatch.setattr(Tries, "find", find)
+    monkeypatch.setattr(Tries, "go_on", go_on)
+    monkeypatch.setattr(fake, "settle", takes_room)
+    run(client, "%%try loss > 10\na = 1", 60)
+    eventually(lambda: fake.used)
+    monkeypatch.setattr(fake, "settle", settle)
+    assert "cannot go back" not in run(client, "b = 2")
+    assert inside(tree) == before
 
 
 def test_cells_sent_at_once_need_no_second_point(client, fake, tree):

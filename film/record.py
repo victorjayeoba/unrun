@@ -1,5 +1,5 @@
 """Records the film: a notebook on a real virtax, beside what virtax runs.
-Usage: film/record.py take|search"""
+Usage: film/record.py take|search|tries"""
 
 import base64
 import json
@@ -167,6 +167,32 @@ def search(page, camera):
     wait(4_000)
 
 
+def tries(page, camera):
+    mark, wait = camera.mark, page.wait_for_timeout
+    mark("train")
+    training = enter(page, "train(rate=0.02, grow=1.002, steps=1800)")
+    playwright.expect(training).to_contain_text("loss nan", timeout=180_000)
+    wait_until_idle(page)
+    mark("nan")
+    wait(3_000)
+    fixes = "rate = rate / 2", "rate = rate / 10", "grow = 0.99"
+    tried = enter(page, "\n".join(["%%try loss > 10", *fixes]), scroll=False)
+    playwright.expect(tried).to_contain_text("looking for the line")
+    mark("looking")
+    playwright.expect(tried).to_contain_text("try-3", timeout=300_000)
+    mark("trying")
+    playwright.expect(tried).to_contain_text("%switch try-2", timeout=300_000)
+    mark("tried")
+    said = tried.inner_text()
+    assert "loss > 10 again, line 21" in said and "still loss > 10 at the end" in said
+    wait(6_000)
+    assert "on branch try-2" in say(page, "%switch try-2", scroll=False)
+    step, loss = say(page, "step, float(loss)", scroll=False).strip("()").split(", ")
+    mark("switched")
+    assert step == "1800" and float(loss) < 1, (step, loss)
+    wait(4_000)
+
+
 def main(scene):
     OUT.mkdir(parents=True, exist_ok=True)
     command = (sys.executable, "-m", "jupyterlab", "--expose-app-in-browser")
@@ -207,4 +233,4 @@ def main(scene):
 
 
 if __name__ == "__main__":
-    main({"take": take, "search": search}[sys.argv[1]])
+    main({"take": take, "search": search, "tries": tries}[sys.argv[1]])

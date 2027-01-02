@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [take, search]
+        scene: [take, search, tries]
         take: [1, 2]
     steps:
       - uses: actions/checkout@v4

@@ -9,7 +9,7 @@
 Nothing watched the loop while it ran. Copies of the kernel's [virtax](https://github.com/boxd-sh/virtax) machine run it again, side by side, from snapshots of its memory.<br/>
 `%unrun` takes back the last cell, and `%unrun 30s` goes back into the middle of a running one.
 
-**[Try it in your browser](https://victorjayeoba.github.io/unrun/)**: break a training loop, choose how far to go back, let it find the line, try three fixes from there, and see what a real virtax machine answered. It is a recording, so there is nothing to install.
+**[Watch the film](https://youtu.be/ApOdEFKjALE)** (2:32), or **[try it in your browser](https://victorjayeoba.github.io/unrun/)**: break a training loop, choose how far to go back, let it find the line, try three fixes from there, and see what a real virtax machine answered. It is a recording, so there is nothing to install.
 
 [![live tests](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml/badge.svg?branch=main)](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml)
 [![virtax](https://img.shields.io/badge/virtax-0.1.30-2D2D2D?style=flat-square)](https://github.com/boxd-sh/virtax)

@@ -428,6 +428,20 @@ def test_one_number_in_an_array_is_shown_as_a_number(kernel):
     assert ask(client, "look")["values"] == {"loss": "7.594"}
 
 
+def test_a_value_that_cannot_be_shown_does_not_end_the_search(kernel):
+    code = (
+        "class Model:\n"
+        "    def __repr__(self):\n"
+        "        return self.name\n"
+        "model = Model()\n"
+        "for step in range(8):\n"
+        "    model.loss = step * 2"
+    )
+    client = ready(kernel, "model.loss > 10", code)
+    assert client.found["source"] == "model.loss = step * 2"
+    assert client.found["values"] == {"model": "a Model"}
+
+
 def test_a_condition_may_have_names_of_several_functions(kernel):
     code = (
         "def train():\n"

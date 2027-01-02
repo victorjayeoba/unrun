@@ -810,9 +810,13 @@ def _has_nan(value) -> bool:
 
 
 def _short(value) -> str:
-    if getattr(value, "shape", None) == () and hasattr(value, "item"):
-        value = value.item()
-    text = f"{value:.4g}" if isinstance(value, float) else str(value)
+    try:
+        if getattr(value, "shape", None) == () and hasattr(value, "item"):
+            value = value.item()
+        text = f"{value:.4g}" if isinstance(value, float) else str(value)
+    except Exception:
+        # The code of the user's class, which may not be ready for that.
+        text = f"a {type(value).__name__}"
     text = " ".join(text.split())
     return text if len(text) <= 60 else f"{text[:57]}..."
 

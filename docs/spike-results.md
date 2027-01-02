@@ -369,6 +369,59 @@ One of the 14 named a wrong line, and one answered for the cell before, because 
 
 The hard part is how to know that a copy has come to the end of its stretch. Time does not say it: three copies share the processors with the notebook, so each is slower than the notebook was. unrun compares places instead. A place is the function, the line, and the numbers and lengths of lists that count up in it, and a copy is at the end when it comes by the place where the next stretch began. The notebook can be stopped anywhere, and the third to the fifth round showed three kinds of place that a copy never came by, because it only looked before each line: inside compiled code such as numpy's, just after a line was done, and on the way into a function. About 5,000 stops at random moments, without virtax, now all fall on places that a copy knows.
 
+## What the count of 120 tries found
+
+[bench/tries.py](../bench/tries.py) tries three fixes at a time and compares each with a plain Python that runs the same program from its start with that fix in it.
+
+| Round | Right | What was wrong |
+|---|---|---|
+| [1](https://github.com/victorjayeoba/unrun/actions/runs/53263919522) | 92 | See below |
+| [2](https://github.com/victorjayeoba/unrun/actions/runs/53265487826) | 120 | Nothing |
+
+All 28 misses were in one of the three shapes, a training in a function:
+
+```python
+def train(chain, rate, loss, limit):
+    for step in range(900):
+        chain = turn(chain, step)
+        loss = after(loss, rate, chain, limit)
+```
+
+`turn` has no `loss`, so in there the name means a global one, if there is any. In a notebook there often is: an earlier cell left it behind. When that was above 10, unrun took it for the loss of the training. So it threw out fixes that held, at the line that calls `turn`, or showed a loss that was not theirs. The search for the line had the same mistake. All of its 400 searches had been right, because none of those programs left such a global behind.
+
+Python looks a name up in the function that runs, and unrun did the same. But what the condition means is the variable of the function that has one. Now a line is judged only where the names of the condition are that function's, or where no function that is running has them. Since then the 200 searches leave such a global behind as well, before about half of their functions.
+
+## What a review found after that
+
+Two more rounds of 120 on the next version, [one](https://github.com/victorjayeoba/unrun/actions/runs/53268310552) with the same programs and [one](https://github.com/victorjayeoba/unrun/actions/runs/53268372480) with new ones, were all right. Then a review with fresh eyes went through the code of `%%try`, and had to show each bug in a running kernel. There were six:
+
+| Bug | What a user would have seen |
+|---|---|
+| A function that is called in each step has no `loss` of its own until it assigns one. Until then Python finds the global one, and so did unrun | A later step than the one that broke it, or a line that had nothing to do with it |
+| When the snapshot was from the middle of the call that broke it, unrun forgot which function the fix was for | A fix that changed the `rate` of another function |
+| The stop button and the limit of ten minutes waited for a fix that had led into a long call into C | A `%%try` that could not be stopped |
+| Any `nan` counted as broken, also one that was in the data from the start | No fix that holds |
+| The room that the copies took during a search in a running cell was counted as that of its snapshots | A red warning that they are gone, and no more rewind into that cell |
+| A `loss` that exists only as an argument was never judged after the fix | "Still loss > 10 at the end" for each fix, also for one that held |
+
+Each has a test that failed before. The first one was in `%unrun loss > 10` too, so both counts have a shape for it now, a function that is called in each step.
+
+## What no count had found
+
+The counts ran again on the version with those fixes, and we stopped them at the first [wrong search](https://github.com/victorjayeoba/unrun/actions/runs/53271957383). Its program calls a function in each step, and one snapshot was from between two calls. The copy that began there could not see how high the loss had been in the call before. It saw a high one, took it for new, and named a line 13 steps too late. Now such a copy says what it cannot know, and one from an earlier snapshot decides.
+
+On the same day a second review found that the fix of the first bug above had made another one. A helper that divides the loss by 100 has a low `loss` of its own, so the next high one seemed to be new.
+
+Three bugs in one place meant that the idea was wrong and not the details, so we wrote that part again. [The design page](design.md#the-line-that-broke-it) has what came out. We also stopped trusting the programs that we had thought of one at a time. [tests/unit/mixes.py](../tests/unit/mixes.py) has 25 things that can stand next to the real line and have a `loss` too, as a helper that scales it, a list comprehension, a recursive function, a generator or a thread. It puts every two of them into nine kinds of programs, with and without an old global one. That makes 16,875 programs. Each runs as a whole, and then cut into three pieces at random places, as snapshots cut it. And each goes on from its line with three fixes as in `%%try`: one that does nothing, one that helps, and one that helps for two steps.
+
+| Version | On virtax | Wrong of the 16,875, as a whole |
+|---|---|---|
+| [30447bd](https://github.com/victorjayeoba/unrun/commit/30447bd) | All 240 tries right | 7,551 |
+| [5089d5d](https://github.com/victorjayeoba/unrun/commit/5089d5d) | Stopped at the first miss | 11,421 |
+| [cf7ef72](https://github.com/victorjayeoba/unrun/commit/cf7ef72) | All [400 searches](../README.md#200-searches-for-the-line) and [240 tries](../README.md#120-tries-with-three-fixes-each) right | 0, 0 in pieces, and 0 of 50,625 fixes |
+
+To repeat this, put `unrun/guest.py` of that commit next to the programs of today. In 2,605 of the 7,551 the answer was the line that called the function instead of the one in it. The others were more wrong than that. So a perfect count says little when all of its programs are of a few shapes.
+
 ## Why the room comes back late
 
 Every point leaves a layer in the memory of its machine, and removing the point leaves the layer. virtax [merges layers](https://github.com/boxd-sh/virtax/blob/v0.1.25/worker/bin/src/work.rs#L9940) that no point needs, but only when a machine has more than eight. Our first test of the budget ran into that: four points filled a quarter of the memory, all four were removed, and the pool stayed as full as it was.

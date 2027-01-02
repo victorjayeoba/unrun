@@ -101,6 +101,10 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
+      .shown.table {
+        overflow-wrap: normal;
+        white-space: pre;
+      }
       .shown.last-lines {
         min-height: calc(3 * 1.5em + 7px);
       }
@@ -267,6 +271,26 @@
         <div id="back-cells" aria-live="polite"></div>
 
         <div class="text part">
+          <h2 id="find-title">You do not know when it broke?</h2>
+          <p>
+            Say what went wrong instead. unrun runs the cell again in copies of
+            the machine, and finds the line that did it.
+          </p>
+          <div
+            class="choices"
+            id="find"
+            role="group"
+            aria-labelledby="find-title"
+          >
+            <button type="button" data-take="line">Go back to that line</button>
+            <button type="button" data-take="fixes">
+              Try three fixes from there
+            </button>
+          </div>
+        </div>
+        <div id="find-cells" aria-live="polite"></div>
+
+        <div class="text part">
           <h2 id="break-title">Now break something else</h2>
           <p>
             unrun takes back the whole machine, so files and a dead kernel come
@@ -312,10 +336,20 @@
       const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
       // The longest that any cell is waited for here, in seconds.
       const LONGEST = 1.5;
+      const TABLE = 6;
       const TRAINING = 6;
       let recording, view;
 
-      const textOf = (cell) => cell.shown.map(([, , text]) => text).join("");
+      const isTable = ([, kind]) => kind.endsWith("display_data");
+      /** All that a cell has shown by then. A table takes the place of the one before. */
+      function textOf(cell, until = Infinity) {
+        const shown = cell.shown.filter(([at]) => at <= until);
+        const table = shown.findLast(isTable);
+        return shown
+          .filter((each) => !isTable(each) || each === table)
+          .map(([, , text]) => text)
+          .join("");
+      }
       const took = (cell) => cell.ended - cell.at;
 
       function pause(seconds) {
@@ -571,15 +605,24 @@
         body.append(code);
         box.append(prompt, body);
         place.append(box);
-        await pause(Math.min(took(cell), LONGEST));
+        const table = cell.shown.some(isTable);
+        if (table) {
+          shown.className = "shown table";
+          shown.tabIndex = 0;
+          body.append(shown);
+          await animate(TABLE, playing, (part) => {
+            shown.textContent = textOf(cell, cell.at + took(cell) * part);
+          });
+        } else await pause(Math.min(took(cell), LONGEST));
         if (!playing()) return;
         // unrun answers its commands itself, and Jupyter gives those no number.
         prompt.textContent = cell.number ? `[${cell.number}]:` : "[ ]:";
-        shown.className = cell.shown.some(([, kind]) => kind === "error")
-          ? "shown error"
-          : "shown";
+        if (!table)
+          shown.className = cell.shown.some(([, kind]) => kind === "error")
+            ? "shown error"
+            : "shown";
         const lines = textOf(cell).trim().split("\n");
-        shown.textContent = lines.slice(-4).join("\n");
+        shown.textContent = lines.slice(table ? 0 : -4).join("\n");
         time.className = "took";
         const seconds = took(cell).toFixed(took(cell) < 10 ? 1 : 0);
         time.textContent = `${seconds} s${shown.textContent ? "" : ", no output"}`;
@@ -640,18 +683,25 @@
         );
       }
 
-      async function breakIt(button) {
+      /** Plays a take of the parts below the chart, from one of its cells on. */
+      async function playTake(button, first, verdictOn) {
         const playing = press(button);
-        const place = byId("break-cells");
+        const group = button.parentElement.id;
+        const place = byId(`${group}-cells`);
         place.replaceChildren();
-        // The first two make the model, as above.
-        for (const cell of recording.break[button.dataset.take].cells.slice(
-          2,
-        )) {
+        const cells = recording[group][button.dataset.take].cells.slice(first);
+        for (const cell of cells) {
           await playCell(cell, place, playing);
           if (!playing()) return;
         }
-        verdict("The same as before.", place);
+        verdict(verdictOn(cells), place);
+      }
+
+      function found(cells) {
+        const [, step, loss] = textOf(cells.at(-1)).match(/(\d+), (.+)\)/);
+        return cells.length === 3
+          ? `Back at step ${step}, just before the line that broke it. The loss was still ${Number(loss).toPrecision(3)}.`
+          : `The notebook is now the training with the second fix in it, at step ${step} with a loss of ${Number(loss).toPrecision(3)}.`;
       }
 
       async function open() {
@@ -669,8 +719,12 @@
         }
         byId("back").onclick = ({ target }) =>
           target.dataset.take && goBack(target);
+        // The first cells make the model, as above.
+        byId("find").onclick = ({ target }) =>
+          target.dataset.take && playTake(target, 1, found);
         byId("break").onclick = ({ target }) =>
-          target.dataset.take && breakIt(target);
+          target.dataset.take &&
+          playTake(target, 2, () => "The same as before.");
         view = openTake(recording.back[20]);
         byId("model").textContent = recording.back[20].cells[0].code;
         byId("training-code").textContent = view.training.code;

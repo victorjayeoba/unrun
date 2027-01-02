@@ -35,15 +35,49 @@ All variables are as they were before that line. You can look at the batch that 
 It works by doing the same again. unrun starts copies of the machine from its snapshots, up to three at a time, and each copy judges the condition before every line that it runs. When one has found the line, another goes there and stops one line earlier. That one becomes your notebook. Until then your notebook stays as it is, so a search that finds nothing changes nothing.
 
 - The condition is Python, with the names of your notebook: `loss != loss` finds `nan`, and so does `not loss < 10`. A name alone, like `%unrun broken`, is taken for a typing mistake. Write `broken is True`.
-- Inside a function its own variables count, as in Python. Lines of installed packages are not judged, and neither are other threads.
+- Inside a function its own variables count, as in Python. Another `loss` does not, like an old one from an earlier cell, one that a helper has scaled, or the variable of a list comprehension. Lines of installed packages are not judged, and neither are other threads.
 - When it became true several times, the last one counts. A loss that starts at 600, falls, and then breaks is found where it breaks.
-- It takes about as long as the stretch that has to run again, and longer when the copies share the processors with your notebook. On a server with 4 CPUs, trainings of 42 to 78 seconds took 37 to 88 seconds to search. After 10 minutes it gives up. The stop button ends it at once. Python that runs many short lines goes many times slower while each of them is judged.
-- A line is the smallest step. In `while True: a = f(a); b = g(a)` the whole loop is one.
+- It takes about as long as the stretch that has to run again, and longer when the copies share the processors with your notebook. On a server with 4 CPUs, trainings of 42 to 78 seconds took 26 to 88 seconds to search. After 10 minutes it gives up. The stop button ends it at once. Python that runs many short lines goes many times slower while each of them is judged.
+- A line is the smallest step. When a loop is written on one line, like `while True: a = f(a); b = g(a)`, unrun can only go back to before the loop.
 
 What it cannot do:
 
 - **The code has to do the same when it runs again.** Random numbers are the same, because the snapshot has their generator, unless the code makes a new one without a seed. What depends on the clock, on several threads or on the outside may differ. unrun compares the way both copies went through the code, and whether the condition is true at the end as it was before. When they differ it says so and changes nothing. It cannot notice every difference.
-- **The copies have no network**, so that no email is sent twice. A download between the snapshot and the line fails when it runs again, and you come back to a kernel in which it has failed. Once a copy is your notebook, it reaches the network again.
+- **Two different things with one name can be mixed up.** An `evaluate()` that adds up a `loss` of its own may be named when that one gets high. And a condition like `self.loss > 10` is about every object that is called `self`.
+- **The copies cannot reach the internet**, so that no email is sent twice. A download between the snapshot and the line fails when it runs again, and you come back to a kernel in which it has failed. Once a copy is your notebook, it reaches the internet again. Other notebooks' machines are on the same virtax network, and the copies do reach those: a cell that calls a server in one of them calls it again.
+
+## Try fixes from there
+
+You know the line now, and you have an idea what would have helped. Or three. `%%try` goes on from that moment with each of them, side by side:
+
+```
+%%try loss > 10
+rate = rate / 2
+rate = rate / 10
+grow = 1
+```
+
+```
+looking for the line, in copies from 6 snapshots
+from just before it, inside cell 2
+line 21: loss, step, rate = np.mean(wrong**2), step + 1, rate * grow
+loss: 6.592, then 15.07
+try-1   rate = rate / 2    loss: 15.46     loss > 10 again, line 21, 27 s
+try-2   rate = rate / 10   loss: 0.03958   ended, 35 s
+try-3   grow = 1           loss: nan       still loss > 10 at the end, 35 s
+%switch try-2 goes on from there. Your notebook is as it was
+```
+
+The table fills while they run. Half the rate looked like the cure for 27 seconds, and letting the rate grow no further came too late. [The same with PyTorch](../README.md#with-pytorch) is in the README.
+
+Each line is a fix, up to 8 of them. What shares a line goes together: `clip = 1; rate = rate / 10`. All of them start from the same memory, with the same batch and the same random numbers, so they differ by nothing but the fix. Your notebook stays as it is, and a cell that still runs goes on running.
+
+- **The line that broke it still runs.** A loss only says what the step before it has done, so no fix is in time for that one. A fix holds when the condition becomes false after that and is still false when the cell ends.
+- `ended` is a fix that held. `loss > 10 again` is one that helped for a while, and says where that was over. `still loss > 10 at the end` never helped. A loss that becomes `nan` counts as broken, although `nan > 10` is false in Python. Gaps that were in the data before do not. A fix or a cell that fails shows its error.
+- Each fix that held is a branch now, as it was at the end of the cell. `%switch try-2` makes it your notebook. The next `%%try` forgets those you have not switched to.
+- A fix runs just before the line and sees what the line sees. Inside a function it changes the function's own variables, or those of the function that called it. A fix may use names of its own on the way, as in `for group in optimizer.param_groups: group['lr'] /= 10`. A new name that it only sets is an error, so that a typing mistake is not taken for a fix that did nothing.
+- The stop button ends all of them where they are, and keeps those that hold so far. That is the way to try fixes on a loop that has no end. After 10 minutes unrun does the same by itself. A fix that is in the middle of a long call into C code by then is given up after 10 seconds.
+- It needs what the search needs: code that does the same when it runs again, and no download. Each fix is a machine of its own, so eight of them on a server with 4 CPUs take their time.
 
 ## Branches
 
@@ -55,7 +89,7 @@ You have loaded the data and trained for a while, and there are two ways to go o
 ```
 
 - A branch you are not on has no machine. It is its snapshots, and `%switch` starts a machine from the last one. [How long both take](../README.md#measurements) depends on how much is new: right after a cell that made 512 MiB of data they took 3.1 to 4.4 seconds in [this test run](https://github.com/victorjayeoba/unrun/actions/runs/52524578672), because they wait until all of it is stored.
-- One branch runs at a time, and a command waits for the cells before it, so "Run all" works.
+- One branch runs at a time. `%branch` and `%switch` wait for the cells before them, so "Run all" works. `%unrun`, `%%try` and `%tree` are also for a cell that still runs, so they do not wait.
 - Only the kernel changes. The cells and outputs in your notebook stay as they are.
 - Restarting the kernel forgets the branches, and deletes the machine with all files in it.
 

@@ -1,14 +1,14 @@
 {
   "about": "undo with unrun",
   "host": {
-    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
     "cpus": 4,
     "memory_gib": 15.6,
     "nested": true,
     "kernel": "7.0.0-1024-azure",
-    "virtax": "0.1.27",
-    "commit": "2c9ddad9b8485ee44d000081cde4d5f476bc9bb7",
-    "run": "https://github.com/victorjayeoba/unrun/actions/runs/52741592495"
+    "virtax": "0.1.30",
+    "commit": "fcf1ac632cbbe873e441c5475f62fc4a57c83a39",
+    "run": "https://github.com/victorjayeoba/unrun/actions/runs/53266110213"
   },
   "rows": {
     "A list": {

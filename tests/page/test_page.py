@@ -255,7 +255,7 @@ def test_it_can_be_broken_again(stage):
     press(stage, "back", "40")
 
 
-def test_the_moments_are_back_after_the_fixes(stage):
+def test_the_fixes_are_named_and_the_moments_come_back(stage):
     press(stage, "find", "fixes")
     playwright.expect(moments(stage).first).to_be_hidden()
     names = stage.locator("#tries span").all_text_contents()
@@ -264,6 +264,10 @@ def test_the_moments_are_back_after_the_fixes(stage):
         "rate = rate / 10",
         "grow = 1",
     ]
+    for name in stage.locator("#tries span").all():
+        place = name.bounding_box()
+        assert place["x"] >= 0 and place["y"] >= 0
+        assert place["x"] + place["width"] <= stage.viewport_size["width"]
     stage.evaluate("scrollTo(0, 0)")
     playwright.expect(moments(stage)).to_have_count(4)
     playwright.expect(moments(stage).first).to_be_visible()

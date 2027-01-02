@@ -1,0 +1,55 @@
+name: bugs
+
+on:
+  # It fetches other people's programs, so not on every push.
+  push:
+    branches: [bugs]
+    paths:
+      - unrun/**
+      - bench/bugs.py
+      - bench/bugs.json
+      - bench/traced.py
+      - .github/workflows/bugs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bugs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bugs:
+    name: bugs ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/virtax
+      - name: Run
+        env:
+          UNRUN_LOG: DEBUG
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -e .
+          source .virtax/env
+          .venv/bin/python bench/bugs.py ${{ matrix.part }} 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bugs-${{ matrix.part }}
+          path: bench/results/bugs/
+      - name: What virtax logged
+        if: failure()
+        run: |
+          source .virtax/env || true
+          vx machine list || true
+          vx cluster pool || true
+          sudo journalctl -u virtax-worker --no-pager -n 200 || true
+          sudo journalctl -u virtax-control --no-pager -n 200 || true

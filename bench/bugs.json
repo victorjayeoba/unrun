@@ -1,0 +1,255 @@
+[
+  {
+    "site": "stackoverflow",
+    "id": 46494984,
+    "sha256": "4776d14d273c40c9e2c8d925d41d969f6a81eee2965975e073c3b700a8b4e6b7",
+    "function": "<module>",
+    "value": "cost",
+    "needs": "",
+    "asked": [
+      "cost > 1e6",
+      "np.isnan(cost)"
+    ],
+    "cause": "The gradient of the loss is wrong"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 44871904,
+    "sha256": "1c959251ff6b0731bc62abbf79fbf1355fd65abc70d891c2e1f37ad6a799b9f5",
+    "function": "gradient_descent",
+    "value": "cost",
+    "needs": "matplotlib",
+    "asked": [
+      "cost > 1e6",
+      "np.isnan(cost)"
+    ],
+    "cause": "One index is wrong in the gradient, and the learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 63630290,
+    "sha256": "4e100bde708573b2e3490deb59d3a89589a6d5b22b254686343abea646651911",
+    "function": "<module>",
+    "value": "loss",
+    "needs": "torch --index-url https://download.pytorch.org/whl/cpu",
+    "asked": [
+      "loss > 1e6",
+      "loss.isnan()"
+    ],
+    "cause": "The learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 57962057,
+    "sha256": "3c8c142d177a16baef4c33124b7121d6f6c5c3640e5588d43c611617c7ea20e6",
+    "function": "<module>",
+    "value": "synaptic_weights",
+    "needs": "",
+    "asked": [
+      "np.abs(synaptic_weights).max() > 1e6",
+      "np.isnan(synaptic_weights).any()"
+    ],
+    "cause": "The sigmoid returns something else than a sigmoid"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 51467369,
+    "sha256": "589a580938756760309ad5cbcf3840340fce22ce90638668b375755c14555650",
+    "function": "train",
+    "value": "self.w_jk",
+    "needs": "",
+    "asked": [
+      "np.isnan(self.w_jk).any()"
+    ],
+    "cause": "The first weights and the learning rate are too large"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 63603863,
+    "sha256": "3ed169d897d536a00198f1c9c921cfef8706190db32f19b08d2f6599c9fd720a",
+    "function": "feedForward",
+    "value": "h",
+    "needs": "matplotlib",
+    "asked": [
+      "np.abs(h).max() > 1e6",
+      "np.isnan(h).any()"
+    ],
+    "cause": "Two guesses, at the sigmoid and at the logarithms"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 53508268,
+    "sha256": "a4e575bcf80e987b95fda7a7a70440f1928935ff8ce3dc4f39e261db84b69328",
+    "function": "gradientdescent",
+    "value": "w",
+    "needs": "matplotlib scikit-learn",
+    "asked": [
+      "np.abs(w).max() > 1e6",
+      "np.isnan(w).any()"
+    ],
+    "cause": "The gradient is far larger than the weights"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 56052457,
+    "sha256": "6fb0f3fe396e27ea933fb2d44b474bf44ae119dfacdc39cfd35a9e6f03bca3fd",
+    "function": "<module>",
+    "value": "m",
+    "needs": "",
+    "asked": [
+      "np.abs(m).max() > 1e6",
+      "np.isinf(m).any()"
+    ],
+    "cause": "The gradient is wrong"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 69138582,
+    "sha256": "da9ebf8f38ed35de436fc8c016e8979b95ed4ac604893c2ef786747ded09cd44",
+    "function": "<module>",
+    "value": "J_new",
+    "needs": "matplotlib",
+    "asked": [
+      "J_new > 1e6",
+      "np.isnan(J_new)"
+    ],
+    "cause": "The learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 48579891,
+    "sha256": "2b8b1f0921c259f6a1e5bd1e967287a405c9943b52517dd3490d99ccbe2b89be",
+    "function": "<module>",
+    "value": "loss",
+    "needs": "matplotlib",
+    "asked": [
+      "loss > 1e6",
+      "np.isnan(loss)"
+    ],
+    "cause": "The gradient is not divided by the number of samples, and the inputs are large"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 48497092,
+    "sha256": "3d0c5d1ae4e0759f5dac87c0b5e5fd77cd1d969d69c18d81dd30279e4ec29892",
+    "function": "fit",
+    "value": "m1",
+    "needs": "matplotlib",
+    "asked": [
+      "abs(m1) > 1e6",
+      "np.isnan(m1)"
+    ],
+    "cause": "The inputs are not scaled, so it diverges"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 45912277,
+    "sha256": "d7036fe14aa796aa085569be2e10aab481f441a6bd95f3ccf957386445ff6d5c",
+    "function": "gradientDescent",
+    "value": "theta",
+    "needs": "matplotlib",
+    "asked": [
+      "np.abs(theta).max() > 1e6",
+      "np.isnan(theta).any()"
+    ],
+    "cause": "The learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 66143829,
+    "sha256": "c33dacb40f87719af3a6acded85b126b6a13d272ff66c79f616d67de2f9767f8",
+    "function": "<module>",
+    "value": "l",
+    "needs": "torch --index-url https://download.pytorch.org/whl/cpu",
+    "asked": [
+      "l > 1e6"
+    ],
+    "cause": "The inputs are not scaled"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 59850930,
+    "sha256": "f1c1ac85a727bbf80b80a2f68e42d5e6e2ce51b63be2b601cc29f138dbeba624",
+    "function": "<module>",
+    "value": "w",
+    "needs": "matplotlib",
+    "asked": [
+      "np.abs(w).max() > 1e6",
+      "np.isnan(w).any()"
+    ],
+    "cause": "The learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 41150457,
+    "sha256": "26f948ff14484833af1b2c15ab4333ea22642c9054d96893af2a29d0fa0fb566",
+    "function": "ols_gradient_descent",
+    "value": "norm_grad",
+    "needs": "",
+    "asked": [
+      "norm_grad > 1e6"
+    ],
+    "cause": "The learning rate is too high"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 78536889,
+    "sha256": "466d0a3d7878bcabc98631ba72118123130cb0796d9d0da03bc7d600a60d551e",
+    "function": "fit",
+    "value": "log_likelihood",
+    "needs": "scikit-learn scipy",
+    "asked": [
+      "np.isnan(log_likelihood)"
+    ],
+    "cause": "The answer mends another program of that question"
+  },
+  {
+    "site": "stackoverflow",
+    "id": 72518465,
+    "sha256": "131727f0c5228e461b8e9542f0be8808476fb0cf502e246835431a2ed97891e1",
+    "function": "<module>",
+    "value": "P",
+    "needs": "",
+    "asked": [
+      "np.abs(P).max() > 1e6"
+    ],
+    "cause": "Some of the random matrices make it grow"
+  },
+  {
+    "site": "datascience",
+    "id": 49802,
+    "sha256": "c5e0a740533ac65834dd46f4a507e5e97dbe1324c5eb9d40d1f07a4041fd9d90",
+    "function": "<module>",
+    "value": "l2",
+    "needs": "matplotlib",
+    "asked": [
+      "np.abs(l2).max() > 1e6"
+    ],
+    "cause": "Perhaps the shape of the biases"
+  },
+  {
+    "site": "stats",
+    "id": 432707,
+    "sha256": "973e722ef07056052f792ed776c5a8170d3be9553a5d1873194e3713fc1b9dbc",
+    "function": "gradient_descent",
+    "value": "cost",
+    "needs": "",
+    "asked": [
+      "cost > 1e6"
+    ],
+    "cause": "The inputs are not scaled"
+  },
+  {
+    "site": "stats",
+    "id": 315664,
+    "sha256": "7e1b3f9870f45d0f0d5e40b5f520e1758576a18be880ff9fb8dd7d60e63157f4",
+    "function": "gradient_descent",
+    "value": "params",
+    "needs": "",
+    "asked": [
+      "np.abs(params).max() > 1e6",
+      "np.isnan(params).any()"
+    ],
+    "cause": "The learning rate is too high"
+  }
+]

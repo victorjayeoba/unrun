@@ -502,13 +502,14 @@ export function openScene(canvas, { quiet, moments, tries }) {
   }
 
   let waiting = 0;
-  let before = 0;
+  let before;
   function wake() {
+    before ??= performance.now();
     waiting ||= requestAnimationFrame(frame);
   }
   function frame(time) {
     waiting = 0;
-    const passed = Math.min(0.05, (time - before) / 1000);
+    const passed = Math.max(0, time - before) / 1000;
     before = time;
     let moving = false;
     for (const key in goal) {
@@ -521,6 +522,7 @@ export function openScene(canvas, { quiet, moments, tries }) {
     }
     draw();
     if (moving) wake();
+    else before = undefined;
   }
 
   function fit() {

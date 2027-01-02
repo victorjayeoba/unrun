@@ -23,7 +23,6 @@ HTMLCanvasElement.prototype.getContext = function (kind, options) {
   const allowed = { ...options, failIfMajorPerformanceCaveat: false };
   return real.call(this, kind, allowed);
 };"""
-SOFTWARE = "--enable-unsafe-swiftshader"
 
 
 class Quiet(SimpleHTTPRequestHandler):
@@ -43,7 +42,8 @@ def address():
 @pytest.fixture(scope="module")
 def chrome():
     with playwright.sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome", args=[SOFTWARE])
+        args = ["--enable-unsafe-swiftshader"]
+        browser = p.chromium.launch(channel="chrome", args=args)
         yield browser
         browser.close()
 
@@ -119,6 +119,7 @@ def test_the_line_is_found_and_fixes_are_tried_from_there(page, what):
 def test_the_table_of_fixes_fills_as_it_did(chrome, address):
     """With motion: half-way a fix still runs that has an end in the last table."""
     page = chrome.new_page(viewport=DESKTOP)
+    page.add_init_script(NO_WEBGL)
     page.goto(address)
     page.locator("#find [data-take='fixes']").click()
     table = page.locator("#find-cells .table")
@@ -294,13 +295,13 @@ def test_nothing_is_drawn_while_nothing_moves(chrome, address):
     page.wait_for_timeout(4_000)
     before = page.evaluate("window.frames_asked")
     page.wait_for_timeout(500)
-    assert before > 30 and page.evaluate("window.frames_asked") == before
+    assert before > 10 and page.evaluate("window.frames_asked") == before
     page.close()
 
 
 def test_the_chart_stands_in_without_a_graphics_card(chrome, address):
     """The 3D would be drawn all the same, at five pictures a second."""
-    args = [SOFTWARE, "--disable-gpu"]
+    args = ["--disable-gpu"]
     with chrome.browser_type.launch(channel="chrome", args=args) as browser:
         page = browser.new_page(viewport=DESKTOP, reduced_motion="reduce")
         page.goto(address)

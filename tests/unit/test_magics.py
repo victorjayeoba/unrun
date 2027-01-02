@@ -19,6 +19,18 @@ from unrun.magics import Command
         ("%branch lr-low", Command("branch", branch="lr-low")),
         ("%switch main", Command("switch", branch="main")),
         ("%tree", Command("tree")),
+        (
+            "%%try loss > 10\nlr = lr / 10",
+            Command("try", until="loss > 10", fixes=("lr = lr / 10",)),
+        ),
+        (
+            "%%try loss > 10\n\n# slower\nlr = 1\na = 1; b = 2\n@cache\ndef f():\n    pass\n",
+            Command(
+                "try",
+                until="loss > 10",
+                fixes=("lr = 1", "a = 1; b = 2", "@cache\ndef f():\n    pass"),
+            ),
+        ),
     ],
 )
 def test_parse(code, command):
@@ -27,7 +39,16 @@ def test_parse(code, command):
 
 @pytest.mark.parametrize(
     "code",
-    ["", "x = 1", "x = 1\n%unrun", "%unrun\nx = 1", "%timeit f()", "%unrunning"],
+    [
+        "",
+        "x = 1",
+        "x = 1\n%unrun",
+        "%unrun\nx = 1",
+        "%timeit f()",
+        "%unrunning",
+        "%%trying\nx = 1",
+        "x = 1\n%%try x > 1\nx = 2",
+    ],
 )
 def test_leaves_other_cells_to_the_kernel(code):
     assert magics.parse(code) is None
@@ -49,6 +70,13 @@ def test_leaves_other_cells_to_the_kernel(code):
         ("%branch " + 51 * "a", "%branch takes"),
         ("%switch", "%switch takes"),
         ("%tree main", "%tree takes"),
+        ("%try loss > 10", "%%try takes"),
+        ("%%try", "%%try takes"),
+        ("%%try loss > 10", "%%try takes"),
+        ("%%try loss > 10\n# nothing", "%%try takes"),
+        ("%%try loss\nlr = 1", "%%try takes"),
+        ("%%try loss > 10\nlr =", "%%try takes"),
+        ("%%try loss > 10" + 9 * "\nlr = 1", "%%try takes"),
     ],
 )
 def test_bad_argument(code, message):

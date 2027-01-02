@@ -37,14 +37,18 @@ def connect_client(endpoints, key):
 
 def run(client, code, timeout=30, **options):
     """What the cell showed: its output, its result and its error."""
-    shown = []
+    shown, places = [], {}
 
     def show(msg):
         content = msg["content"]
         if msg["msg_type"] == "stream":
             shown.append(content["text"])
+        elif msg["msg_type"] == "update_display_data":
+            place = places[content["transient"]["display_id"]]
+            shown[place] = content["data"]["text/plain"] + "\n"
         elif msg["msg_type"] in ("execute_result", "display_data"):
-            shown.append(content["data"]["text/plain"])
+            places[content.get("transient", {}).get("display_id")] = len(shown)
+            shown.append(content["data"]["text/plain"] + "\n")
         elif msg["msg_type"] == "error":
             shown.append(f"{content['ename']}: {content['evalue']}")
 

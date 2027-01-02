@@ -8,13 +8,15 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from itertools import count, islice
 
 import zmq
 import zmq.asyncio
 
 from unrun import magics, wire
-from unrun.search import ANYWHERE, Search, Start, Stretch
+from unrun.search import ANYWHERE, Found, Search, Start, Stretch
 from unrun.tree import Point, Tree
+from unrun.tries import Tries, Try
 from unrun.vm import LAYERS, Endpoints, Machines, VmError
 
 log = logging.getLogger("unrun")
@@ -63,6 +65,8 @@ MERGE_LIMIT = 10
 # Seconds that %unrun 30s may go back further than that. For longer ones it is as many
 # as were asked for.
 MORE = 20
+# Seconds between two looks at how the fixes of a %%try do.
+SHOW_EVERY = 0.5
 
 LAB_SOCKETS = {
     "shell": zmq.ROUTER,
@@ -178,8 +182,10 @@ class Proxy:
         self._settling: dict[str, asyncio.Task] = {}
         self._making: set[Future] = set()
         self._undoing = False
-        # Looks for the line on which a condition became true.
+        # Looks for the line on which a condition became true, or goes on from there.
         self._searching: asyncio.Task | None = None
+        # The branches of the last %%try that nobody has been on.
+        self._tries: list[str] = []
         # Whether the kernel has not been heard of for long.
         self._died = False
         # What the user has yet to be told, one text of each kind.
@@ -705,8 +711,8 @@ class Proxy:
             self._tree.remove(point.id)
             await self._tidy(self._machines.remove_point, point.id)
 
-    async def _go_before(self, condition: str, request: wire.Msg) -> str:
-        """To the line that made the condition true."""
+    async def _find(self, condition: str, request: wire.Msg, search: Search) -> Found:
+        """The line that made the condition true."""
         stretches, gap = self._stretches()
         if not stretches:
             raise ValueError("no cell has run that could be searched")
@@ -719,11 +725,9 @@ class Proxy:
             looking += f", from cell {stretches[-1].cell} on: there is {gap}"
         looking += "\n"
         await self._publish(request, "stream", {"name": "stdout", "text": looking})
-        self._search = Search(
-            self._machines, self._make, self._vm, self._key, self._name
-        )
+        self._search = search
         self._searching = self._tasks.create_task(
-            _outcome(self._search.find(condition, stretches, now))
+            _outcome(search.find(condition, stretches, now))
         )
         await asyncio.wait([self._searching])
         if self._searching.cancelled():
@@ -731,6 +735,13 @@ class Proxy:
         found, error = self._searching.result()
         if error:
             raise error
+        return found
+
+    def _searcher(self, kind: type[Search]) -> Search:
+        return kind(self._machines, self._make, self._vm, self._key, self._name)
+
+    async def _go_before(self, condition: str, request: wire.Msg) -> str:
+        found = await self._find(condition, request, self._searcher(Search))
         self._connected.clear()
         try:
             left = await self._enter(found.machine, in_cell=True, stopped=True)
@@ -745,6 +756,59 @@ class Proxy:
         self._moment = at
         await self._take_point("cell")
         return f"{where}, {back:.0f} s earlier\n{found.text}"
+
+    async def _try(self, command: magics.Command, request: wire.Msg) -> str:
+        """Goes on from before the line with each fix, next to the notebook. Each that
+        does not make the condition true again becomes a branch."""
+        search = self._searcher(Tries)
+        found = await self._find(command.until, request, search)
+        cell = found.stretch.cell
+        line = f"from just before it, inside cell {cell}\n{found.text}\n"
+        await self._publish(request, "stream", {"name": "stdout", "text": line})
+        for branch in self._tries:
+            dropped = self._tree.remove_branch(branch)
+            self._tasks.create_task(self._remove_points(dropped))
+        taken, self._tries = self._tree.branches(), []
+        free = (name for n in count(1) if (name := f"try-{n}") not in taken)
+        names = list(islice(free, len(command.fixes)))
+        self._searching = self._tasks.create_task(
+            _outcome(search.go_on(found, command.fixes))
+        )
+        kind, shown = "display_data", {"transient": {"display_id": uuid.uuid4().hex}}
+        while True:
+            done, _ = await asyncio.wait([self._searching], timeout=SHOW_EVERY)
+            table = {"text/plain": _table(names, search.tries)}
+            if table != shown.get("data"):
+                shown |= {"data": table, "metadata": {}}
+                await self._publish(request, kind, shown)
+                kind = "update_display_data"
+            if done:
+                break
+        tries, error = self._searching.result()
+        if error:
+            raise error
+        at = found.stretch.point.at + min(found.after, found.stretch.seconds)
+        for branch, each in zip(names, tries, strict=True):
+            if each.machine:
+                await self._keep(each, branch, cell, at + each.ran)
+        if not self._tries:
+            return "no fix held. Your notebook is as it was"
+        return (
+            f"%switch {self._tries[0]} goes on from there. Your notebook is as it was"
+        )
+
+    async def _keep(self, each: Try, branch: str, cell: int, at: float) -> None:
+        name = f"{self._name}-{branch}-c{cell}"
+        try:
+            made = await self._make(self._machines.capture, each.machine, name)
+            point = Point(made, branch, "cell", cell, at)
+            self._tree.add_branch(branch, note=each.fix.splitlines()[0])
+            self._tree.add(point)
+            self._tries.append(branch)
+            self._settling[made] = self._tasks.create_task(self._settle(made, point))
+        except VmError as error:
+            self._warnings["not kept"] = f"unrun could not keep {branch}: {error}\n"
+        self._tasks.create_task(self._clear_away(each.machine, []))
 
     def _stretches(self) -> tuple[list[Stretch], str]:
         """What ran after each point of this branch, the newest first, back to where one
@@ -830,6 +894,8 @@ class Proxy:
                     raise
                 where = f"on branch {branch}, {_after(cells[-1])}, because {error}"
                 await self._go_to(cells[-1], where, branch)
+        if branch in self._tries:
+            self._tries.remove(branch)
         return where
 
     def _no_answer(self) -> ValueError:
@@ -964,6 +1030,8 @@ class Proxy:
                     text = await self._start_branch(command.branch)
                 case "switch":
                     text = await self._switch(command.branch)
+                case "try":
+                    text = await self._try(command, request)
                 case "tree":
                     text = self._tree.render(self._branch)
         except (ValueError, VmError) as error:
@@ -1137,10 +1205,7 @@ class Proxy:
                     await self._shut_down(request)
                 if request.header["msg_type"] == "interrupt_request":
                     if self._searching and not self._searching.done():
-                        # Not twice, nor once it is only clearing away.
-                        if not self._search.is_ending:
-                            self._search.is_ending = True
-                            self._searching.cancel()
+                        self._search.stop(self._searching)
                         continue
                     if self._running:
                         self._running.stopped = True
@@ -1246,7 +1311,7 @@ def _acts_on_a_cell(request: wire.Msg) -> bool:
         command = magics.parse(request.content.get("code", ""))
     except ValueError:
         return True
-    return command is not None and command.name in ("unrun", "tree")
+    return command is not None and command.name in ("unrun", "try", "tree")
 
 
 def _is_undo(request: wire.Msg) -> bool:
@@ -1259,6 +1324,18 @@ def _is_undo(request: wire.Msg) -> bool:
 
 def _is_cell(request: wire.Msg) -> bool:
     return Cell(request).numbered and not _is_ours(request)
+
+
+def _table(names: list[str], tries: list[Try]) -> str:
+    rows = []
+    for name, each in zip(names, tries, strict=True):
+        fix = " ".join(each.fix.split())
+        values = ", ".join(f"{name}: {value}" for name, value in each.values.items())
+        says = each.says if each.says == "starts" else f"{each.says}, {each.ran:.0f} s"
+        rows.append([name, fix if len(fix) <= 40 else f"{fix[:37]}...", values, says])
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    cells = (map(str.ljust, row, widths) for row in rows)
+    return "\n".join("   ".join(row).rstrip() for row in cells)
 
 
 def _after(point: Point) -> str:

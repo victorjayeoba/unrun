@@ -42,7 +42,19 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          [branch, control, lab, midcell, readme, room, search, sleep, undo, vm]
+          [
+            branch,
+            control,
+            lab,
+            midcell,
+            readme,
+            room,
+            search,
+            sleep,
+            tries,
+            undo,
+            vm,
+          ]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun

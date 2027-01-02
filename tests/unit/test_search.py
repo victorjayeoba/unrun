@@ -1,19 +1,15 @@
 """%unrun loss > 10, with kernels that do again what the one before them did."""
 
 import time
-from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
-from fakes import FakeMachines
 from helpers import reply_for, run, start
-from jupyter_client import BlockingKernelClient
-from test_guest import FALLS_AND_GROWS, ask, until
+from replaying import ReplayingMachines
+from test_guest import FALLS_AND_GROWS
 from test_proxy import eventually
 
 from unrun import search
 
-TELLING = Path(__file__).with_name("telling.py")
 GROWS = """
 for step in range(40):
     old = loss
@@ -28,77 +24,7 @@ while True:
 """
 
 
-class ReplayingMachines(FakeMachines):
-    """A machine from a point runs the same cells. One from a point of a held program
-    is held at the first line of the last one."""
-
-    kernel = f"import runpy; runpy.run_path({str(TELLING)!r}, run_name='__main__')"
-
-    def __init__(self, folder):
-        super().__init__(folder)
-        self.did = {}
-
-    def capture(self, machine, name):
-        point = super().capture(machine, name)
-        with self._talk(machine) as client:
-            self.did[point] = ask(client, "tell")
-        return point
-
-    def start_from(self, point, name, quiet=False):
-        assert ("remove_point", point) not in self.calls
-        machine = super().start_from(point, name)
-        if quiet:
-            self.calls.append(("quiet", machine))
-        *cells, last = self.did[point]["cells"] or [""]
-        condition = self.did[point]["held"]
-        with self._talk(machine) as client:
-            for cell in cells if condition else [*cells, last]:
-                if cell:
-                    reply_for(client, start(client, cell))
-            if condition:
-                ask(client, "watch", condition=condition)
-                start(client, last)
-                until(client, "held")
-        return machine
-
-    @contextmanager
-    def _talk(self, machine):
-        client = BlockingKernelClient()
-        client.load_connection_file(str(self._folder / f"{machine}.json"))
-        # A heartbeat that is stopped before it began never ends, and takes all ports.
-        client.start_channels(hb=False)
-        try:
-            yield client
-        finally:
-            client.stop_channels()
-
-
-@pytest.fixture
-def fake(tmp_path):
-    fake = ReplayingMachines(tmp_path)
-    yield fake
-    fake.close()
-
-
-@pytest.fixture
-def leaves_nothing(fake, tree, proxy, client):
-    """Only the notebook's machine and the points of its tree stay."""
-    # A point inside a cell cannot be done again by cells alone.
-    proxy.mid_cell_every = 1000
-    yield
-
-    def left():
-        """Machines and points nobody needs."""
-        removed = {args[0] for name, *args in fake.calls if name == "remove_point"}
-        points = {p.id for branch in tree.branches() for p in tree.points(branch)}
-        return fake.machines()[:-1], set(fake.did) - removed - points
-
-    try:
-        eventually(lambda: left() == ([], set()))
-    except AssertionError:
-        assert left() == ([], set())
-
-
+MACHINES = ReplayingMachines
 pytestmark = pytest.mark.usefixtures("leaves_nothing")
 
 
@@ -253,6 +179,7 @@ def test_a_copy_that_goes_another_way_finds_nothing(client, monkeypatch, tmp_pat
 
 def test_cells_without_a_snapshot_between_them_are_not_passed_over(client, fake):
     run(client, "loss = 1")
+    eventually(lambda: fake.names().count("settled") == 2)
     fake.fail_next.add("capture")
     run(client, "other = 2")
     run(client, "loss = 20\nloss = 5")

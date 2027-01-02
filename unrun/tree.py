@@ -18,6 +18,8 @@ class Tree:
         self._points: list[Point] = []
         # The point that each branch started from. The first one has none.
         self._branches: dict[str, str | None] = {}
+        # What is said of a branch, next to its name.
+        self._notes: dict[str, str] = {}
 
     def add(self, point: Point) -> None:
         self._points.append(point)
@@ -73,8 +75,17 @@ class Tree:
         self._points = [p for p in self._points if p not in dropped]
         return dropped
 
-    def add_branch(self, name: str, started_from: str | None = None) -> None:
-        self._branches[name] = started_from
+    def add_branch(
+        self, name: str, started_from: str | None = None, note: str = ""
+    ) -> None:
+        self._branches[name], self._notes[name] = started_from, note
+
+    def remove_branch(self, name: str) -> list[Point]:
+        """Only one that no other started from."""
+        del self._branches[name], self._notes[name]
+        gone = [p for p in self._points if p.branch == name]
+        self._points = [p for p in self._points if p.branch != name]
+        return gone
 
     def branches(self) -> list[str]:
         return list(self._branches)
@@ -86,6 +97,8 @@ class Tree:
         lines = []
         for name in self._branches:
             points, line = self.points(name), name
+            if self._notes[name]:
+                line += f" ({self._notes[name]})"
             if self._origin(name):
                 origin, *points = points
                 line += f", from {_labels([origin])}"

@@ -67,6 +67,8 @@ class Found:
 
     machine: str
     stretch: Stretch
+    # How many lines it ran until there.
+    lines: int
     # Seconds from the point to the line.
     after: float
     text: str
@@ -100,14 +102,21 @@ class Copy:
         await self._shell.send_multipart(frames)
 
     async def ask(self, do: str, **more) -> dict:
+        return await self._request(self._control, "unrun_request", {"do": do, **more})
+
+    async def rests(self) -> None:
+        """The shell answers once the cell is over, and what comes after it too."""
+        await self._request(self._shell, "kernel_info_request", {})
+
+    async def _request(self, channel, msg_type: str, content: dict) -> dict:
         me = wire.Msg([], {"session": self._session, "username": "unrun"}, {}, {}, {})
         asked = set()
         while True:
-            request = wire.reply(me, "unrun_request", {"do": do, **more})
+            request = wire.reply(me, msg_type, content)
             asked.add(request.header["msg_id"])
-            await self._control.send_multipart(wire.serialize(request, self._key))
-            while await self._control.poll(ASK_AGAIN * 1000):
-                msg = wire.parse(await self._control.recv_multipart())
+            await channel.send_multipart(wire.serialize(request, self._key))
+            while await channel.poll(ASK_AGAIN * 1000):
+                msg = wire.parse(await channel.recv_multipart())
                 if msg.parent_header.get("msg_id") in asked:
                     return msg.content
             # A long call into C code keeps it from answering, but not its heartbeat.
@@ -122,6 +131,9 @@ class Copy:
 
 
 class Search:
+    # Whether the cell still runs in what it finds, held there and without a network.
+    stays = False
+
     def __init__(self, machines: Machines, make, call, key: bytes, name: str):
         self._machines = machines
         # How the proxy makes something, and how it calls virtax for anything else.
@@ -131,6 +143,12 @@ class Search:
         self._points: list[str] = []
         # Nothing stops it any more, for it only clears away.
         self.is_ending = False
+
+    def stop(self, doing: asyncio.Task) -> None:
+        """Not twice, nor once it is only clearing away."""
+        if not self.is_ending:
+            self.is_ending = True
+            doing.cancel()
 
     async def find(self, condition: str, stretches: list[Stretch], now: Start) -> Found:
         """The last time it became true counts, so the newest stretch goes first. Some
@@ -280,16 +298,17 @@ class Search:
             )
 
     async def _go_before(self, stretch: Stretch, point: str, found: dict) -> Found:
-        """Another copy goes as many lines, less one."""
+        """Another copy goes as far as to where that line begins."""
         copy = await self._start_copy(point)
         try:
             await copy.until("held")
-            stop = {"stop_at": found["lines"] - 1, "function": found["function"]}
-            await copy.ask("go", at=0, **stop)
-            stopped = await copy.until("stopped", "over")
+            stop = {"stop_at": found["began"], "function": found["function"]}
+            await copy.ask("go", at=0, stay=self.stays, **stop)
+            stopped = await copy.until("stopped", "ready", "over")
             if stopped["state"] == "over" or stopped["trail"] != found["trail"]:
                 raise self._differs()
-            await self._call(self._machines.let_out, copy.machine)
+            if not self.stays:
+                await self._call(self._machines.let_out, copy.machine)
         except BaseException:
             await self._remove_copy(copy)
             raise
@@ -300,7 +319,8 @@ class Search:
             lines.append(
                 f"{name}: {before}, then {value}" if before else f"{name}: {value}"
             )
-        return Found(copy.machine, stretch, stopped["ran"], "\n".join(lines))
+        text, lines_until = "\n".join(lines), found["began"]
+        return Found(copy.machine, stretch, lines_until, stopped["ran"], text)
 
     def _differs(self) -> VmError:
         return VmError(

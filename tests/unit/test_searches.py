@@ -5,8 +5,9 @@ import random
 import pytest
 import searches
 from helpers import run
-from test_search import fake, leaves_nothing  # noqa: F401
+from replaying import ReplayingMachines
 
+MACHINES = ReplayingMachines
 pytestmark = pytest.mark.usefixtures("leaves_nothing")
 
 

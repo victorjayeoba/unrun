@@ -161,7 +161,7 @@ def found_and_stopped(kernel, condition, code):
         until(client, "held")
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
-    stop = {"stop_at": found["lines"] - 1, "function": found["function"]}
+    stop = {"stop_at": found["began"], "function": found["function"]}
     ask(second, "go", at=0, **stop)
     stopped = until(second, "stopped")
     assert reply_for(second, second.cell)["ename"] == "Stopped"
@@ -229,6 +229,45 @@ def test_what_a_function_did_to_its_argument_counts_once(kernel):
     found, stopped, client = found_and_stopped(kernel, "weights[0] > 10", code)
     assert found["source"] == "weights[0] *= 2"
     assert run(client, "weights, step, seen") == "([8], 3, 2)"
+
+
+def test_before_a_line_that_calls_is_before_the_call(kernel):
+    code = (
+        "loss, weights = 1, []\n"
+        "def step(n):\n"
+        "    weights.append(n)\n"
+        "    return n * 3\n"
+        "for n in range(9):\n"
+        "    loss = step(n)"
+    )
+    found, stopped, client = found_and_stopped(kernel, "loss > 10", code)
+    assert found["source"] == "loss = step(n)"
+    assert stopped["values"] == {"loss": "9"}
+    assert run(client, "loss, n, weights") == "(9, 4, [0, 1, 2, 3])"
+
+
+def test_a_call_that_was_going_on_when_it_was_first_held(kernel):
+    """There is no going to before it, so it stops as late as it can."""
+    code = (
+        "import time\n"
+        "def step():\n"
+        "    for n in range(300):\n"
+        "        time.sleep(0.01)\n"
+        "    return 20\n"
+        "loss = 1\n"
+        "loss = step()"
+    )
+    clients = kernel(), kernel()
+    for client in clients:
+        client.cell = start(client, code)
+    time.sleep(0.5)
+    for client in clients:
+        ask(client, "watch", condition="loss > 10", inside=True)
+        until(client, "held")
+    first, second = clients
+    ask(first, "go", at=0)
+    found = until(first, "over")["found"]
+    assert found["source"] == "loss = step()" and found["began"] == found["lines"] - 1
 
 
 def test_the_same_condition_can_be_looked_for_again(kernel):
@@ -619,3 +658,144 @@ def test_a_cell_may_end_well_or_in_its_own_way_when_it_is_stopped(kernel, code):
     assert ask(client, "judge", condition="n < 0")["place"] == ANYWHERE
     run(client, "n = 1")
     assert ask(client, "judge", condition="n < 0")["place"] is None
+
+
+def ready(kernel, condition, code):
+    """A kernel that is held just before the line, as the machines of a try are."""
+    first, second = kernel(), kernel()
+    for client in (first, second):
+        ask(client, "watch", condition=condition)
+        client.cell = start(client, code)
+        until(client, "held")
+    ask(first, "go", at=0)
+    found = until(first, "over")["found"]
+    second.at = found["began"]
+    ask(second, "go", at=0, stop_at=second.at, function=found["function"], stay=True)
+    assert until(second, "ready")["trail"] == found["trail"]
+    return second
+
+
+def go_on_with(client, fix, *states):
+    ask(client, "go", at=client.at, hold=True, fix=fix)
+    return until(client, *states)
+
+
+TRAINS = """
+rate, loss, seen = 1.0, 1.0, []
+for step in range(40):
+    rate = rate * 1.1
+    loss = loss * rate
+    seen.append(loss)
+"""
+TRAINS_IN_A_FUNCTION = """
+def train(rate):
+    loss, seen = 1.0, []
+    for step in range(40):
+        rate = rate * 1.1
+        loss = next_loss(loss, rate)
+        seen.append(loss)
+    return rate, loss, step, seen
+def next_loss(before, rate):
+    after = before * rate
+    return after
+done = train(1.0)
+"""
+
+
+def trained(fix=None):
+    """The same without unrun, with the fix before the line that did it."""
+    rate, loss, step, seen = 1.0, 1.0, 0, []
+    for step in range(40):  # noqa: B007
+        rate = rate * 1.1
+        if fix and loss <= 10 < loss * rate:
+            rate, fix = fix(rate), None
+        loss = loss * rate
+        seen.append(loss)
+    return rate, loss, step, seen
+
+
+def test_a_program_goes_on_with_a_fix(kernel):
+    client = ready(kernel, "loss > 10", TRAINS)
+    said = go_on_with(client, "rate = rate / 1e3", "over")
+    assert said["found"] is None and not said["trouble"]
+    assert reply_for(client, client.cell)["status"] == "ok"
+    right = trained(lambda rate: rate / 1e3)
+    assert run(client, "print((rate, loss, step, seen))") == str(right)
+    assert said["values"] == {"loss": f"{right[1]:.4g}"}
+
+
+def test_a_fix_changes_what_a_function_calls_its_own(kernel):
+    client = ready(kernel, "loss > 10", TRAINS_IN_A_FUNCTION)
+    go_on_with(client, "rate = rate / 1e3", "over")
+    assert run(client, "print(done)") == str(trained(lambda rate: rate / 1e3))
+
+
+def test_a_fix_reaches_the_function_that_called_this_one(kernel):
+    """It is held inside of next_loss, which has a rate of its own and no seen."""
+    client = ready(kernel, "after > 10", TRAINS_IN_A_FUNCTION)
+    found = go_on_with(client, "seen, rate = ['new'], 1e-9", "found")["found"]
+    ask(client, "go", at=found["lines"])
+    until(client, "over")
+    assert run(client, "done[3][0], done[0] > 40") == "('new', True)"
+
+
+def test_a_fix_changes_each_name_where_it_is(kernel):
+    """One is the function's own, and one of the same name outside is not meant."""
+    code = (
+        "rate, much, done = 7, 3, []\n"
+        "def train(rate):\n"
+        "    for step in range(9):\n"
+        "        loss = rate * much\n"
+        "        done.append(loss)\n"
+        "        rate += 1\n"
+        "train(1)"
+    )
+    client = ready(kernel, "loss > 10", code)
+    go_on_with(client, "new = 2; rate, much = new, new // 2", "over")
+    assert run(client, "print(done)") == str([3, 6, 9, *range(2, 8)])
+    assert run(client, "print(rate, much, 'new' in globals())") == "7 1 False"
+
+
+def test_it_stands_still_where_a_fix_did_not_help(kernel):
+    client = ready(kernel, "loss > 10", TRAINS)
+    said = go_on_with(client, "pass", "found")
+    assert said["found"]["source"] == "loss = loss * rate"
+    assert said["found"]["lines"] == client.at + 1
+
+
+def test_a_fix_that_fails_is_told(kernel):
+    client = ready(kernel, "loss > 10", TRAINS)
+    said = go_on_with(client, "rate = rate / 0", "failed")
+    assert said["trouble"].startswith("ZeroDivisionError: ")
+
+
+def test_a_name_that_is_not_there_is_told(kernel):
+    client = ready(kernel, "loss > 10", TRAINS_IN_A_FUNCTION)
+    said = go_on_with(client, "momentum = 0", "failed")
+    assert said["trouble"] == "NameError: there is no momentum to change"
+
+
+def test_a_cell_that_fails_after_the_fix_is_told(kernel):
+    client = ready(kernel, "loss > 10", TRAINS)
+    said = go_on_with(client, "seen = None; rate = 0", "over")
+    assert said["trouble"].startswith("AttributeError: 'NoneType'")
+
+
+def test_the_values_are_seen_while_it_goes_on(kernel):
+    code = "import time\nn = 0\nwhile True:\n    n += 1\n    time.sleep(0.01)"
+    client = ready(kernel, "n > 20", code.replace("True", "n < 30"))
+    go_on_with(client, "n = -10**6", "running")
+    first = int(ask(client, "look")["values"]["n"])
+    time.sleep(0.3)
+    assert first < int(ask(client, "look")["values"]["n"]) < 0
+
+
+def test_a_program_that_goes_on_can_be_ended(kernel):
+    code = "import time\nn = 0\nwhile n < 30:\n    n += 1\n    time.sleep(0.01)"
+    client = ready(kernel, "n > 20", code)
+    go_on_with(client, "n = -10**6", "running")
+    ask(client, "end")
+    assert until(client, "stopped")["trouble"] in ("", None)
+    assert reply_for(client, client.cell)["ename"] == "Stopped"
+    assert ask(client, "look")["ended"]
+    assert int(run(client, "n")) < -9 * 10**5

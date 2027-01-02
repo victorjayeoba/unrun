@@ -2,6 +2,8 @@
 which answers in the middle of a cell too."""
 
 import asyncio
+import ctypes
+import dis
 import linecache
 import os
 import signal
@@ -9,6 +11,8 @@ import sys
 import threading
 import time
 import zlib
+from collections import ChainMap
+from typing import NamedTuple
 
 import psutil
 from ipykernel.kernelapp import IPKernelApp
@@ -29,6 +33,16 @@ class Stopped(KeyboardInterrupt):
     """Ends a cell as the stop button does, so that no `except Exception` takes it."""
 
 
+class Line(NamedTuple):
+    """One that was begun, after so many others by such a way. Nobody knows that of one
+    that had begun already when the program was held first."""
+
+    file: str
+    number: int
+    after: int | None = None
+    trail: int = 0
+
+
 class Watch:
     """Holds the main thread at the user's lines, and judges a condition before each.
 
@@ -47,7 +61,11 @@ class Watch:
         self._go = threading.Event()
         self._stop_at: int | None = None
         self._function = ""
-        self._hold = False
+        self._hold = self._stay = False
+        self._fix = ""
+        # Whether it ends at the next line, and why the code failed.
+        self._enough = False
+        self._trouble = ""
         # Where it was held first, the place it should come by, and what was true there.
         self._place: list | None = None
         self._meet: list | str | None = None
@@ -55,8 +73,8 @@ class Watch:
         # The same, had it come by when the line there was done.
         self._met_after: dict | None = None
         # The last line in each call that goes on, and outside of functions.
-        self._last_lines: dict[int, tuple[str, int]] = {}
-        self._last_of_cell = ("", 0)
+        self._last_lines: dict[int, Line] = {}
+        self._last_of_cell = Line("", 0)
         # Whether the next line is the first one of a call.
         self._called = False
         self._ended = False
@@ -68,6 +86,8 @@ class Watch:
         # Where it became true the last time.
         self._found: dict | None = None
         self._values: dict = {}
+        # Where the condition could be judged the last time.
+        self._judged: tuple[dict, ...] = ()
         sys.monitoring.use_tool_id(TOOL, "unrun")
         sys.monitoring.register_callback(TOOL, LINE, self._line)
         sys.monitoring.register_callback(TOOL, CALLED, self._call)
@@ -80,13 +100,17 @@ class Watch:
         function: str = "",
         hold: bool = False,
         meet: list | str | None = None,
+        stay: bool = False,
+        fix: str = "",
     ) -> None:
         """From where it is held after so many lines, until the cell is over, or to where
         another copy stops and says what that function sees. With `hold` it is held each
-        time it became true."""
-        if self.state not in ("held", "found") or at != self._lines:
+        time it became true. With `stay` the cell does not end where it stops, and goes
+        on from there with a `fix`."""
+        if self.state not in ("held", "found", "ready") or at != self._lines:
             return
         self._stop_at, self._function, self._hold = stop_at, function, hold
+        self._stay, self._fix = stay, fix
         if at == 0:
             self._meet = meet
             if meet and meet == self._place:
@@ -95,22 +119,32 @@ class Watch:
         self.state = "running"
         self._go.set()
 
-    def end(self, names: dict) -> None:
+    def stop(self) -> None:
+        """At the next line, or never if the one before it does not come to an end."""
+        self._enough = True
+
+    def end(self, names: dict, error: BaseException | None = None) -> None:
         """The cell is over, and there was no line after its last one to judge."""
         if self._ended:
             return
-        self._ended = True
+        if error and self.state != "stopped":
+            self._trouble = f"{type(error).__name__}: {error}"
         sys.monitoring.set_events(TOOL, 0)
         if self.state != "stopped":
             self._lines += 1
-            function = self._last_of_cell[0], "<module>"
+            function = self._last_of_cell.file, "<module>"
             self._see(names, names, function, self._last_of_cell)
             self._halt("over")
+        self._values = self._values or self._latest()
+        self._judged = ()
         sys.monitoring.free_tool_id(TOOL)
+        self._ended = True
 
     def look(self) -> dict:
         return {
             "state": self.state,
+            "ended": self._ended,
+            "trouble": self._trouble,
             "error": self._judge.error,
             "true": self._true,
             "trail": self._trail,
@@ -120,8 +154,11 @@ class Watch:
             if self._meet == ANYWHERE
             else self._met or self._met_after,
             "found": self._found,
-            "values": self._values,
+            "values": self._values or self._latest(),
         }
+
+    def _latest(self) -> dict[str, str]:
+        return self._judge.values(*self._judged)
 
     def _as_it_is(self, names: dict | None = None) -> dict:
         """Also outside of the function that it is in, like the next cell sees it."""
@@ -142,22 +179,39 @@ class Watch:
         self.state = state
         self._go.wait()
 
-    def _see(self, names: dict, own: dict, function, last: tuple[str, int]) -> bool:
-        """Whether it became true, which the line before this one did."""
+    def _see(self, names: dict, own: dict, function, last: Line) -> bool:
+        """Whether it became true, which the line before this one did. That one began
+        before all that it has called."""
         true = self._judge.of(names, own)
+        if true is not None:
+            self._judged = names, own
         became = bool(true) and not self._true and not self._true_in.get(function)
         if true is not None:
             self._true = self._true_in[function] = true
         if became:
+            known = last.after is not None
             self._found = {
                 "lines": self._lines,
-                "trail": self._trail,
+                "began": last.after if known else self._lines - 1,
+                "trail": last.trail if known else self._trail,
                 "function": function[1],
-                "line": last[1],
-                "source": linecache.getline(*last).strip(),
-                "values": self._judge.values(names | own),
+                "line": last.number,
+                "source": linecache.getline(*last[:2]).strip(),
+                "values": self._judge.values(names, own),
             }
         return became
+
+    def _go_on(self, frame) -> None:
+        """As if it had not been found, and with the fix."""
+        self._true_in = self._judge.around(frame)
+        self._true = next(iter(self._true_in.values()), None)
+        self._values, self._took, self._watching = {}, None, 0.0
+        self._since = time.perf_counter()
+        try:
+            _change(_frame_of(self._function, frame), self._fix)
+        except Exception as error:
+            self._trouble = f"{type(error).__name__}: {error}"
+            self._wait("failed")
 
     def _call(self, code, _):
         if not _is_users(code):
@@ -167,6 +221,15 @@ class Watch:
             # A stop may come here too, which is not at a line yet.
             if self._comes_by(frame, frame.f_lineno):
                 self._met = self._as_it_is(frame.f_globals)
+        return None
+
+    def _called_from(self, frame) -> Line | None:
+        """The line of the user's that called this, maybe by way of a library. The event
+        loop calls a task without one."""
+        while frame := frame.f_back:
+            if _is_users(frame.f_code):
+                line = Line(frame.f_code.co_filename, frame.f_lineno)
+                return self._last_lines.get(id(frame), line)
         return None
 
     def _comes_by(self, frame, line: int) -> bool:
@@ -184,47 +247,59 @@ class Watch:
         began, frame = time.perf_counter(), sys._getframe(1)
         if not self._is_mine():
             return None
+        if self._enough:
+            self._halt("stopped")
         if self.state == "stopped":
             # The user's code may have caught the one before.
             raise Stopped
         called, self._called = self._called, False
-        names, own, place = frame.f_globals, frame.f_locals, (code.co_filename, number)
+        names, own = frame.f_globals, frame.f_locals
         if self.state == "armed":
             self._true_in = self._judge.around(frame)
             self._true = next(iter(self._true_in.values()), None)
             stack = _stack(frame)
-            self._last_of_cell = place
+            self._last_of_cell = Line(code.co_filename, number, 0)
             for each, line in reversed(stack):
-                self._last_lines[id(each)] = each.f_code.co_filename, line
+                began = 0 if each is frame else None
+                place = Line(each.f_code.co_filename, line, began)
+                self._last_lines[id(each)] = place
                 if _is_users(each.f_code) and each.f_code.co_name == "<module>":
-                    self._last_of_cell = self._last_lines[id(each)]
+                    self._last_of_cell = place
             self._place = _where(stack)
             self._wait("held")
             began = time.perf_counter()
         else:
             self._lines += 1
             function = _function(code)
-            before = last = self._last_lines.get(id(frame), place)
+            here = Line(code.co_filename, number, self._lines - 1, self._trail)
+            before = last = self._last_lines.get(id(frame), here)
             if code.co_name == "<module>":
                 before = last = self._last_of_cell
             elif called:
-                last = _called_from(frame) or self._last_of_cell
+                last = self._called_from(frame) or self._last_of_cell
             if self._stop_at is None:
                 if self._see(names, own, function, last) and self._hold:
                     self._wait("found")
-            self._last_lines[id(frame)] = place
-            if code.co_name == "<module>":
-                self._last_of_cell = place
             self._trail = (self._trail * 31 + number) % 2**32
+            here = Line(code.co_filename, number, self._lines, self._trail)
+            self._last_lines[id(frame)] = here
+            if code.co_name == "<module>":
+                self._last_of_cell = here
             if self._comes_by(frame, number):
                 self._met = self._as_it_is(names)
-            elif self._comes_by(frame, before[1]):
+            elif self._comes_by(frame, before.number):
                 self._met_after = self._as_it_is(names)
         if self._lines == self._stop_at:
             self._true = self._judge.of(names, own)
-            self._values = self._judge.values(_seen_in(self._function, frame))
-            self._halt("stopped")
-            raise Stopped
+            seen = _frame_of(self._function, frame)
+            self._values = self._judge.values(seen.f_globals, seen.f_locals)
+            if not self._stay:
+                self._halt("stopped")
+                raise Stopped
+            self._halt("ready")
+            self._wait("ready")
+            self._go_on(frame)
+            began = time.perf_counter()
         self._watching += time.perf_counter() - began
         return None
 
@@ -258,8 +333,10 @@ class Judge:
         self.error = None
         return true
 
-    def values(self, names: dict) -> dict[str, str]:
-        found = {name: names[name] for name in self._code.co_names if name in names}
+    def values(self, *places: dict) -> dict[str, str]:
+        """Each name as it is in the last of the places that have it."""
+        names = self._code.co_names
+        found = {name: each[name] for each in places for name in names if name in each}
         return {name: _short(value) for name, value in found.items() if _is_data(value)}
 
 
@@ -319,7 +396,7 @@ class Guest:
             # The cell took it in its own way, so nobody knows where that was.
             self._stopped_at = ANYWHERE
         if self._watch:
-            self._watch.end(self._kernel.shell.user_ns)
+            self._watch.end(self._kernel.shell.user_ns, error)
 
     async def _answer(self, stream, ident, parent) -> None:
         match parent["content"]:
@@ -346,6 +423,9 @@ class Guest:
                 said = self._watch.look()
             case {"do": "go", **how}:
                 self._watch.go(**how)
+                said = self._watch.look()
+            case {"do": "end"}:
+                self._watch.stop()
                 said = self._watch.look()
             case {"do": "look"}:
                 said = self._watch.look() | {"stopped_at": self._stopped_at}
@@ -386,6 +466,31 @@ def _is_users(code) -> bool:
     return file.startswith("/") and not file.startswith(LIBRARIES)
 
 
+class Names(ChainMap):
+    """What each name means to a function that is held: its own, or that of the one that
+    called it. What is new is for the fix alone."""
+
+    def __init__(self, frames: list):
+        super().__init__(*(frame.f_locals for frame in frames), {})
+
+    def __setitem__(self, name, value):
+        next((each for each in self.maps if name in each), self.maps[-1])[name] = value
+
+
+def _change(frame, fix: str) -> None:
+    code = compile(fix, "<fix>", "exec")
+    frames = [each for each, _ in _stack(frame) if _is_users(each.f_code)]
+    names = Names(frames)
+    changes = {p.argval for p in dis.get_instructions(code) if p.opname == "STORE_NAME"}
+    if changes and not changes & names.keys():
+        raise NameError(f"there is no {' or '.join(sorted(changes))} to change")
+    exec(code, frame.f_globals, names)
+    if sys.version_info < (3, 13):
+        # Until then these are copies of what a function calls its own.
+        for each in frames:
+            ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(each), 0)
+
+
 def _stack(frame) -> list:
     """The frames and the lines they are at, the innermost first."""
     stack = []
@@ -424,26 +529,17 @@ def _where(stack: list) -> list | None:
     return [*places[0][:2], zlib.crc32(repr(places[:of_cell]).encode())]
 
 
-def _called_from(frame) -> tuple[str, int] | None:
-    """The line of the user's that called this, maybe by way of a library. The event
-    loop calls a task without one."""
-    while frame := frame.f_back:
-        if _is_users(frame.f_code):
-            return frame.f_code.co_filename, frame.f_lineno
-    return None
-
-
 def _function(code) -> tuple[str, str]:
     """Not the code object, for each statement of a cell has one of its own."""
     return code.co_filename, code.co_qualname
 
 
-def _seen_in(function: str, frame) -> dict:
-    """The names there, when it is in the middle of a call, or else here."""
+def _frame_of(function: str, frame):
+    """Of that function when it is in the middle of a call, or else this one."""
     outer = frame
     while outer and outer.f_code.co_qualname != function:
         outer = outer.f_back
-    return (outer or frame).f_globals | (outer or frame).f_locals
+    return outer or frame
 
 
 def _is_own(task: asyncio.Task) -> bool:

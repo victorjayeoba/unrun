@@ -23,7 +23,7 @@ subprocess.run(
         "-i",
         "frames.txt",
         "-vf",
-        "fps=30,format=yuv420p",
+        "fps=30,crop=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
         "-c:v",
         "libx264",
         "-preset",

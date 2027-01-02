@@ -302,8 +302,9 @@ class Search:
         copy = await self._start_copy(point)
         try:
             await copy.until("held")
-            stop = {"stop_at": found["began"], "function": found["function"]}
-            await copy.ask("go", at=0, stay=self.stays, **stop)
+            where = {name: found[name] for name in ("function", "owner")}
+            stay = self.stays
+            await copy.ask("go", at=0, stop_at=found["began"], stay=stay, **where)
             stopped = await copy.until("stopped", "ready", "over")
             if stopped["state"] == "over" or stopped["trail"] != found["trail"]:
                 raise self._differs()

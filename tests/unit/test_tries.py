@@ -7,6 +7,8 @@ from helpers import reply_for, run, start
 from replaying import ReplayingMachines
 from test_search import FOREVER, stop
 
+from unrun import tries
+
 MACHINES = ReplayingMachines
 pytestmark = pytest.mark.usefixtures("leaves_nothing")
 TRAINS = """
@@ -117,6 +119,36 @@ def test_the_cell_goes_on_while_fixes_are_tried_and_a_stop_keeps_them(client, fa
     assert reply_for(client, cell)["ename"] == "KeyboardInterrupt"
     assert run(client, "%tree").endswith("try-1 (n = -10**6): cell 2")
     assert int(run(client, "n")) > 30
+
+
+# Once n is large, one of its lines takes minutes, and no stop gets through to it.
+GETS_SLOW = """
+for step in range(5):
+    n = n * 2
+    total = sum(range(n))
+    step
+"""
+
+
+@pytest.mark.parametrize("how", ["the limit", "a stop"])
+def test_a_long_call_into_c_does_not_keep_a_try_alive(client, monkeypatch, how):
+    monkeypatch.setattr(tries, "END_LIMIT", 1)
+    if how == "the limit":
+        monkeypatch.setattr(tries, "TRY_LIMIT", 3)
+    run(client, "n = 10")
+    run(client, GETS_SLOW)
+    asked = start(client, "%%try n > 100\nn = 10**11\nn = -n")
+    shown = ""
+    while "ended, " not in shown:
+        msg = client.get_iopub_msg(timeout=30)
+        shown = msg["content"].get("data", {}).get("text/plain", "")
+    if how == "a stop":
+        stop(client)
+    assert reply_for(client, asked, 15)["status"] == "ok"
+    while "does not stop" not in shown:
+        msg = client.get_iopub_msg(timeout=5)
+        shown = msg["content"].get("data", {}).get("text/plain", "")
+    assert run(client, "%tree").endswith("try-2 (n = -n): cell 2")
 
 
 def test_what_a_try_cannot_find_changes_nothing(client):

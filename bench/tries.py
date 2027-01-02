@@ -57,6 +57,26 @@ train({seed}, 0.9, 1.0, 1e9)
 """,
         "[]",
     ),
+    # Its loss is a new variable in each step. The one outside is of an earlier training.
+    "a function in a loop": (
+        """
+def after(before):
+    global rate, limit
+    {fix}
+    loss = min(before * rate + chain % 7 / 10, limit)
+    seen.append([chain, rate, limit, loss])
+    {end}
+    return loss
+chain, rate, last, limit, seen = {seed}, 0.9, 1.0, 1e9, []
+loss = 50.0
+for step in range({steps}):
+    chain = turn(chain, step)
+    rate *= {grows}
+    last = after(last)
+    time.sleep(0.01)
+""",
+        "[chain, rate, last, limit, loss, step]",
+    ),
     "a training": (
         """
 random = np.random.default_rng({seed})

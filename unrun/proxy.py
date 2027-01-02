@@ -495,12 +495,29 @@ class Proxy:
         mids = [p for p in self._tree.points(self._branch) if p.kind == "mid"]
         if not mids or mids[-1].cell != self._done_cell or self._before_mids is None:
             return False
+        used = await self._in_use()
+        return used is not None and used - self._before_mids > KEEP_SHARE
+
+    async def _in_use(self) -> float | None:
         try:
-            used = await self._vm(self._machines.pool_used)
+            return await self._vm(self._machines.pool_used)
         except VmError as error:
             log.warning("could not tell how much the points hold: %s", error)
-            return False
-        return used - self._before_mids > KEEP_SHARE
+            return None
+
+    async def _with_copies(self, doing) -> str:
+        """Some of the room of the copies stays in use, which is not that of the points
+        inside the cell."""
+        before = await self._in_use()
+        try:
+            return await doing
+        finally:
+            after = await self._in_use()
+            if None not in (before, after) and after > before:
+                if self._before_mids is not None:
+                    self._before_mids += after - before
+                if self._running and self._running.pool_before is not None:
+                    self._running.pool_before += after - before
 
     async def _all_stored(self, seconds: float) -> bool:
         if not self._settling:
@@ -572,10 +589,8 @@ class Proxy:
     async def _hold_too_much(self) -> bool:
         """Whether points hold more than half of the memory, and a good part of it since
         this kernel last gave up its own. The rest may be other notebooks'."""
-        try:
-            used = await self._vm(self._machines.pool_used)
-        except VmError as error:
-            log.warning("could not tell how much the points hold: %s", error)
+        used = await self._in_use()
+        if used is None:
             return False
         self._floor = min(self._floor, used)
         if self._running and used <= POOL_SHARE:
@@ -683,7 +698,7 @@ class Proxy:
 
     async def _undo(self, command: magics.Command, request: wire.Msg) -> str:
         if command.until:
-            return await self._go_before(command.until, request)
+            return await self._with_copies(self._go_before(command.until, request))
         if command.seconds is not None:
             return await self._go_back(command.seconds)
         cell = command.cell or self._last_cell
@@ -716,9 +731,6 @@ class Proxy:
         stretches, gap = self._stretches()
         if not stretches:
             raise ValueError("no cell has run that could be searched")
-        if not await self._mids_hold_much():
-            # What is used from here on can be the room of the copies.
-            self._before_mids = None
         now = Start(None)
         if not self._died:
             said = await self._consult("judge", condition=condition)
@@ -1034,7 +1046,7 @@ class Proxy:
                 case "switch":
                     text = await self._switch(command.branch)
                 case "try":
-                    text = await self._try(command, request)
+                    text = await self._with_copies(self._try(command, request))
                 case "tree":
                     text = self._tree.render(self._branch)
         except (ValueError, VmError) as error:

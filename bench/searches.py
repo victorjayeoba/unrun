@@ -54,6 +54,22 @@ train(chain)
         "value > 10",
         "line 4: value = measure(chain, step)",
     ),
+    # Its value is a new variable in each step, without one until the line that did it.
+    "a function in a loop": (
+        """
+def measure(chain, step):
+    value = plan[step] + chain % 5
+    return value
+for step in range(len(plan)):
+    chain = turn(chain, step)
+    measure(chain, step)
+    seen.append(chain)
+    {end}
+    time.sleep(0.02)
+""",
+        "value > 10",
+        "line 2: value = plan[step] + chain % 5",
+    ),
     "an array": (
         """
 weights, step = np.zeros((300, 300)), 0
@@ -168,7 +184,7 @@ def search(client, shape: str, end: str, seed: int, chance: random.Random) -> di
         plan += [plan[-1]] * 3000
     right = answer(plan[: last + 1], seed, shape)
     # What another training has left there can be high too.
-    outside = 50 * (shape == "a function" and bool(right) and seed % 2)
+    outside = 50 * ("function" in shape and bool(right) and seed % 2)
     run(client, BEGIN.format(plan=plan, seed=seed, outside=outside), 60)
     cell = start(client, code.format(end=ENDS[end][0].format(last=last)))
     ask = f"%unrun {condition}"

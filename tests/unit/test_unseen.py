@@ -78,7 +78,7 @@ class SimulatedCopy:
         if rise := self._program.became_true(self._line, now):
             lines = rise - self._line
             found = {"line": rise, "lines": lines, "began": lines - 1, "source": ""}
-            return found | {"values": {}, "function": "", "trail": 0}
+            return found | {"values": {}, "function": "", "owner": None, "trail": 0}
 
     async def until(self, *states):
         while (said := await self.ask("look"))["state"] not in states:

@@ -264,6 +264,32 @@ def test_they_do_go_for_the_room_they_took_before_a_search(client, fake, tree):
     assert "cannot go back into cell 1 any more" in run(client, "b = 2")
 
 
+@pytest.mark.parametrize("asked", ["%unrun loss > 10", "%%try n > 1\nn = 0"])
+@pytest.mark.parametrize("theirs", [0.0, 0.2])
+def test_a_search_in_a_running_cell_takes_room_of_its_own(
+    client, fake, tree, monkeypatch, theirs, asked
+):
+    """Only what the points take themselves counts, as the next cell begins."""
+    run(client, "import time\nn = 0")
+    cell, start_from = start(client, "time.sleep(5)"), fake.start_from
+    eventually(lambda: inside(tree))
+
+    def takes_room(*args, **more):
+        fake.used = 0.2
+        return start_from(*args, **more)
+
+    monkeypatch.setattr(fake, "start_from", takes_room)
+    before = inside(tree)
+    run(client, asked, 60)
+    assert fake.used == 0.2
+    eventually(lambda: len(inside(tree)) > len(before))
+    assert inside(tree)[: len(before)] == before
+    fake.used += theirs
+    reply_for(client, cell)
+    said = run(client, "b = 2")
+    assert ("cannot go back into cell 2 any more" in said) == bool(theirs)
+
+
 def test_cells_sent_at_once_need_no_second_point(client, fake, tree):
     hold_much(client, fake, tree)
     assert "cannot go back into cell 1 any more" in run(client, "b = 2")

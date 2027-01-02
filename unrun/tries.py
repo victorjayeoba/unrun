@@ -2,6 +2,7 @@
 start from the same memory, so they differ by nothing but the fix."""
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from unrun.search import LOOK_EVERY, Copy, Found, Search
@@ -9,7 +10,7 @@ from unrun.vm import VmError
 
 # Seconds after which all are ended where they are, as with the stop button.
 TRY_LIMIT = 600
-# Seconds one may take for that, for a long call into C code is ended only after it.
+# Seconds they may take for that, for a long call into C code is ended only after it.
 END_LIMIT = 10
 
 
@@ -26,30 +27,42 @@ class Try:
 
 class Tries(Search):
     stays = True
-    # Set when what has been reached is enough.
+    # Set when what has been reached is enough, and when it ends for those that go on.
     _enough: asyncio.Event | None = None
+    _limit: asyncio.Timeout | None = None
 
     def stop(self, doing: asyncio.Task) -> None:
         if self._enough:
-            self._enough.set()
+            self._end()
         else:
             super().stop(doing)
+
+    def _end(self) -> None:
+        if self._limit and not self._enough.is_set():
+            self._limit.reschedule(asyncio.get_running_loop().time() + END_LIMIT)
+        self._enough.set()
 
     async def go_on(self, found: Found, fixes: tuple[str, ...]) -> list[Try]:
         """They are in `self.tries` from the start, to be shown while they run."""
         self.tries = [Try(fix) for fix in fixes]
         self._enough = asyncio.Event()
-        limit = asyncio.get_running_loop().call_later(TRY_LIMIT, self._enough.set)
+        end = asyncio.get_running_loop().call_later(TRY_LIMIT, self._end)
         remove, point = self._machines.remove_point, None
         try:
             capture, name = self._machines.capture, f"{self._name}-search"
             point = await self._make_or_undo(remove, capture, found.machine, name)
             await self._call(self._machines.settle, point)
-            async with asyncio.TaskGroup() as tasks:
-                for each in self.tries:
-                    tasks.create_task(self._go_on_with(each, point, found.lines))
+            seconds = END_LIMIT if self._enough.is_set() else None
+            with suppress(TimeoutError):
+                async with (
+                    asyncio.timeout(seconds) as self._limit,
+                    asyncio.TaskGroup() as tasks,
+                ):
+                    for each in self.tries:
+                        tasks.create_task(self._go_on_with(each, point, found.lines))
         finally:
-            limit.cancel()
+            self._limit = None
+            end.cancel()
             await self._remove(self._machines.remove, found.machine)
             if point:
                 await self._remove(remove, point)
@@ -63,6 +76,9 @@ class Tries(Search):
                 each.machine = copy.machine
         except VmError as error:
             each.says = str(error)
+        except asyncio.CancelledError:
+            each.says = "does not stop"
+            raise
         finally:
             if each.machine:
                 copy.close()
@@ -70,7 +86,7 @@ class Tries(Search):
                 await self._remove_copy(copy)
 
     async def _holds(self, each: Try, copy: Copy, at: int) -> bool:
-        clock, end_by = asyncio.get_running_loop().time, None
+        ends = False
         await copy.until("ready")
         await copy.ask("go", at=at, hold=True, fix=each.fix)
         while True:
@@ -87,11 +103,9 @@ class Tries(Search):
             if said["ended"]:
                 break
             each.says = still or "runs"
-            if end_by and clock() > end_by:
-                raise VmError("does not stop")
-            if self._enough.is_set() and not end_by:
+            if self._enough.is_set() and not ends:
                 await copy.ask("end")
-                end_by = clock() + END_LIMIT
+                ends = True
             await asyncio.sleep(LOOK_EVERY)
         if still:
             each.says = f"{still} at the end"

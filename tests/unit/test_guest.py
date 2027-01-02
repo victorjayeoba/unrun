@@ -233,6 +233,29 @@ def test_what_a_function_calls_does_not_see_its_variables(kernel):
     assert stopped["values"] == {"loss": "1"}
 
 
+# Its loss has no value yet when it is called. There is one outside all the time.
+HAS_NONE_YET = """
+def grow(before, rate):
+    after = before * rate
+    loss = after
+    return loss
+def train(rate):
+    now, seen = 1.0, []
+    for step in range(30):
+        now = grow(now, rate)
+        seen.append(now)
+    return seen
+"""
+
+
+@pytest.mark.parametrize("outside", [0.5, 50.0])
+def test_a_name_without_a_value_yet_is_not_the_one_outside(kernel, outside):
+    code = f"loss = {outside}\n{HAS_NONE_YET}\ndone = train(1.5)"
+    found, _, _ = found_and_stopped(kernel, "loss > 10", code)
+    assert found["source"] == "loss = after"
+    assert found["values"] == {"loss": "11.39"}
+
+
 def test_a_running_cell_is_judged_by_what_its_function_calls_its_own(kernel):
     client = kernel()
     run(client, "import time\nloss = 50")
@@ -696,9 +719,14 @@ def ready(kernel, condition, code):
     ask(first, "go", at=0)
     found = until(first, "over")["found"]
     second.at = found["began"]
-    ask(second, "go", at=0, stop_at=second.at, function=found["function"], stay=True)
+    go_to(second, found)
     assert until(second, "ready")["trail"] == found["trail"]
     return second
+
+
+def go_to(client, found):
+    where = {name: found[name] for name in ("function", "owner")}
+    ask(client, "go", at=0, stop_at=found["began"], stay=True, **where)
 
 
 def go_on_with(client, fix, *states):
@@ -765,6 +793,37 @@ def test_a_fix_reaches_the_function_that_called_this_one(kernel):
     assert run(client, "done[3][0], done[0] > 40") == "('new', True)"
 
 
+def test_a_fix_changes_the_function_that_has_the_loss(kernel):
+    """The snapshot is from the middle of the call that broke it, so there is no going to
+    before that, and what was called has a rate of its own."""
+    code = (
+        "import time\n"
+        "def epoch(weight, rate):\n"
+        "    time.sleep(1 if weight == 8 else 0.001)\n"
+        "    grown = weight * rate\n"
+        "    return grown\n"
+        "rate, loss = 2.0, 1.0\n"
+        "for step in range(8):\n"
+        "    loss = epoch(loss, rate)"
+    )
+    clients = kernel(), kernel()
+    for client in clients:
+        client.cell = start(client, code)
+    time.sleep(0.7)
+    for client in clients:
+        ask(client, "watch", condition="loss > 10", inside=True)
+    for client in clients:
+        assert until(client, "held")["place"][0] == "epoch"
+    first, second = clients
+    ask(first, "go", at=0)
+    found = until(first, "over")["found"]
+    go_to(second, found)
+    until(second, "ready")
+    second.at = found["began"]
+    assert not go_on_with(second, "rate = 1e-9", "over")["true"]
+    assert run(second, "print(rate, loss < 1)") == "1e-09 True"
+
+
 def test_a_fix_changes_each_name_where_it_is(kernel):
     """One is the function's own, and one of the same name outside is not meant."""
     code = (
@@ -811,6 +870,33 @@ def test_a_fix_is_judged_by_the_loss_that_it_was_made_for(kernel, rate, held):
         assert said["values"] == {"loss": run(client, "print(f'{seen[-1]:.4g}')")}
     else:
         assert said["found"]["source"] == "loss = loss * rate"
+
+
+@pytest.mark.parametrize("outside", [0.5, 50.0])
+@pytest.mark.parametrize("rate, held", [(1e-9, True), (1.5, False)])
+def test_a_fix_is_judged_only_where_the_loss_has_a_value(kernel, outside, rate, held):
+    code = HAS_NONE_YET.replace("grow(now, rate)", "grow(now, rate[0])")
+    code = f"loss, much = {outside}, [1.5]\n{code}\ndone = train(much)"
+    client = ready(kernel, "loss > 10", code)
+    said = go_on_with(client, f"much[0] = {rate}", "over")
+    assert said["found"] is None and said["true"] is not held
+    assert said["values"] == {"loss": run(client, "print(f'{done[-1]:.4g}')")}
+
+
+@pytest.mark.parametrize("rate, held", [(0.1, True), (1.5, False)])
+def test_a_loss_that_is_only_an_argument_is_judged_there(kernel, rate, held):
+    code = (
+        "weight, rate, seen = 1.0, 1.5, []\n"
+        "def report(loss):\n"
+        "    seen.append(loss)\n"
+        "for step in range(30):\n"
+        "    weight = weight * rate\n"
+        "    report(weight)"
+    )
+    client = ready(kernel, "loss > 10", code)
+    said = go_on_with(client, f"rate = {rate}", "over")
+    assert said["found"] is None and said["true"] is not held
+    assert said["values"] == {"loss": run(client, "print(f'{seen[-1]:.4g}')")}
 
 
 def test_a_function_inside_of_another_shares_its_variables(kernel):
@@ -876,6 +962,19 @@ def test_what_is_no_number_has_not_become_better(kernel, fix):
     client = ready(kernel, "loss.mean() > 10", LEARNS)
     said = go_on_with(client, f"{fix}; rate = 0.01", "over")
     assert said["true"] and "nan" in said["values"]["loss"]
+
+
+def test_what_was_no_number_before_does_not_count(kernel):
+    """As with data that has gaps."""
+    code = (
+        "import numpy as np\n"
+        "prices, rate = np.array([1.0, np.nan]), 1.5\n"
+        "for step in range(30):\n"
+        "    prices = prices * rate\n"
+        "    step"
+    )
+    client = ready(kernel, "np.nanmax(prices) > 10", code)
+    assert not go_on_with(client, "rate = 0.1", "over")["true"]
 
 
 def test_a_fix_that_fails_is_told(kernel):

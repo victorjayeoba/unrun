@@ -290,7 +290,7 @@ def test_nothing_is_drawn_while_nothing_moves(chrome, address):
         };"""
     )
     page.goto(address)
-    moments(page).first.wait_for(timeout=60_000)
+    page.locator("html.broke").wait_for(timeout=60_000)
     page.wait_for_timeout(4_000)
     before = page.evaluate("window.frames_asked")
     page.wait_for_timeout(500)

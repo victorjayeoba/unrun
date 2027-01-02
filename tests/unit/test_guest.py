@@ -415,6 +415,19 @@ def test_a_loss_that_had_no_value_yet_is_not_an_old_one_of_the_notebook(kernel):
     assert ask(client, "look")["values"] == {}
 
 
+def test_one_number_in_an_array_is_shown_as_a_number(kernel):
+    """A tensor has the way to its gradient on it too."""
+    code = (
+        "import numpy as np\n"
+        "loss = np.array(1, np.float32)\n"
+        "for step in range(8):\n"
+        "    loss = np.array(loss * 1.5, np.float32)"
+    )
+    client = ready(kernel, "loss > 10", code)
+    assert client.found["values"] == {"loss": "11.39"}
+    assert ask(client, "look")["values"] == {"loss": "7.594"}
+
+
 def test_a_condition_may_have_names_of_several_functions(kernel):
     code = (
         "def train():\n"

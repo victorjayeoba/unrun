@@ -1,15 +1,15 @@
-name: record-page
+name: room
 
 on:
   push:
-    paths: [bench/record_page.py, .github/workflows/record-page.yml]
+    branches: [room]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: record-page-${{ github.ref }}
+  group: room-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         # Servers differ in speed, and with it when the loss is gone.
-        take: [1, 2, 3]
+        take: [try, plain]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax
@@ -32,8 +32,4 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q -e .
           source .virtax/env
-          .venv/bin/python bench/record_page.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: take-${{ matrix.take }}
-          path: docs/recording.json
+          .venv/bin/python bench/room_of_tries.py ${{ matrix.take }}

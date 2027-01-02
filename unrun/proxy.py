@@ -593,10 +593,19 @@ class Proxy:
         if used is None:
             return False
         self._floor = min(self._floor, used)
-        if self._running and used <= POOL_SHARE:
+        most = POOL_SHARE + (KEEP_SHARE if self._has_just_ended() else 0)
+        if self._running and used <= most:
             # Settled for all of the cell, whose own first points can take it past that.
             self._running.pool_before = used
-        return used > POOL_SHARE and used - self._floor > self._fair_share()
+        return used > most and used - self._floor > self._fair_share()
+
+    def _has_just_ended(self) -> bool:
+        """Whether the last cell has points inside and nobody went back to one yet. The
+        next cell is often a look at the result, and after that they are wanted."""
+        mids = [p for p in self._tree.points(self._branch) if p.kind == "mid"]
+        return bool(
+            mids and mids[-1].cell == self._done_cell and mids[-1].at < self._moment
+        )
 
     def _fair_share(self) -> float:
         """How much this kernel's points may add to what was held before. Never all that

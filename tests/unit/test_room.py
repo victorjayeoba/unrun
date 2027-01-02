@@ -95,6 +95,45 @@ def test_the_points_of_a_long_cell_stay_too(client, proxy, fake, tree):
     assert run(client, "%unrun 3") == "back to before cell 3"
 
 
+@pytest.fixture
+def trained(client, proxy, fake, tree):
+    """Half of the room gets full by the end of a cell that has points inside."""
+    fake.used = 0.1
+    run(client, "a = 1")
+    fake.used = 0.45
+    proxy.mid_cell_every = 0.2
+    run(client, "import time\nfor step in range(20): time.sleep(0.05)")
+    eventually(lambda: tree.points("main")[-1].kind == "cell")
+    fake.used = 0.55
+
+
+def test_a_look_at_the_result_leaves_the_way_back_into_the_cell(client, trained):
+    assert run(client, "step") == "19"
+    assert "inside cell 2" in run(client, "%unrun 0.3s")
+
+
+def test_the_cell_after_that_look_gives_it_up(client, trained):
+    run(client, "step")
+    assert "back to before cell 3 any more" in run(client, "a = 2")
+
+
+def test_a_cell_right_after_it_has_points_inside_too(client, trained, tree):
+    run(client, "for step in range(20): time.sleep(0.05)")
+    assert {p.cell for p in tree.points("main") if p.kind == "mid"} >= {3}
+
+
+def test_who_went_back_into_it_does_not_keep_it_longer(client, trained, fake):
+    fake.used = 0.1
+    assert "inside cell 2" in run(client, "%unrun 0.3s")
+    fake.used = 0.55
+    assert "back to before cell 2 any more" in run(client, "a = 2")
+
+
+def test_a_look_does_not_leave_it_when_the_room_gets_scarce(client, trained, fake):
+    fake.used = 0.65
+    assert "any more" in run(client, "step")
+
+
 def test_the_points_of_a_long_cell_stay_while_virtax_takes_none(
     client, proxy, fake, tree, monkeypatch
 ):

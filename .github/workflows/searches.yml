@@ -3,7 +3,7 @@ name: searches
 on:
   # 200 take 10 servers a quarter of an hour, so not on every push.
   push:
-    branches: [searches]
+    branches: [unseen]
     paths:
       - unrun/**
       - bench/searches.py
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+        seed: [111, 112, 113, 114, 115, 116, 117, 118, 119, 120]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/virtax

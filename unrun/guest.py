@@ -63,6 +63,8 @@ class Watch:
         self._function = ""
         self._hold = self._stay = False
         self._fix = ""
+        # The function whose variables the fix is about. None when they are global.
+        self._owner: tuple[str, str] | None = None
         # Whether it ends at the next line, and why the code failed.
         self._enough = False
         self._trouble = ""
@@ -133,8 +135,9 @@ class Watch:
         sys.monitoring.set_events(TOOL, 0)
         if self.state != "stopped":
             self._lines += 1
-            function = self._last_of_cell.file, "<module>"
-            self._see(names, names, function, self._last_of_cell)
+            if not self._owner:
+                function = self._last_of_cell.file, "<module>"
+                self._see(names, names, function, self._last_of_cell)
             self._halt("over")
         self._values = self._values or self._latest()
         self._judged = ()
@@ -204,8 +207,17 @@ class Watch:
             }
         return became
 
+    def _is_meant(self, frame) -> bool:
+        """Whether the condition is about the same there. A function may see a variable
+        from outside where the one that called it has its own of that name."""
+        owner = self._judge.owner(frame)
+        if self._fix and _outermost(owner) != self._owner:
+            return False
+        return owner in (None, frame)
+
     def _go_on(self, frame) -> None:
         place = _frame_of(self._function, frame)
+        self._owner = _outermost(self._judge.owner(place))
         self._true_in = {_function(place.f_code): True}
         self._true = True
         self._values, self._took, self._watching = {}, None, 0.0
@@ -280,7 +292,7 @@ class Watch:
                 before = last = self._last_of_cell
             elif called:
                 last = self._called_from(frame) or self._last_of_cell
-            if self._stop_at is None:
+            if self._stop_at is None and self._is_meant(frame):
                 if self._see(names, own, function, last) and self._hold:
                     self._wait("found")
             self._trail = (self._trail * 31 + number) % 2**32
@@ -312,6 +324,8 @@ class Judge:
 
     def __init__(self, condition: str):
         self._code = compile(condition, "<condition>", "eval")
+        loads = dis.get_instructions(self._code)
+        self._names = [each.argval for each in loads if each.opname == "LOAD_NAME"]
         # Why it could not be judged, until it could be for the first time.
         self.error: str | None = ""
 
@@ -319,12 +333,23 @@ class Judge:
         """In each of the user's functions that has the names, the innermost first."""
         found = {}
         while frame:
-            if _is_users(frame.f_code):
+            if _is_users(frame.f_code) and self.owner(frame) in (None, frame):
                 true = self.of(frame.f_globals, frame.f_locals)
                 if true is not None:
                     found.setdefault(_function(frame.f_code), true)
             frame = frame.f_back
         return found
+
+    def owner(self, frame):
+        """The user's function that calls one of the names its own: this one, or else one
+        that called it. None when all of them are global."""
+        while frame and frame.f_code.co_name != "<module>":
+            code = frame.f_code
+            own = code.co_varnames + code.co_cellvars + code.co_freevars
+            if _is_users(code) and not set(own).isdisjoint(self._names):
+                return frame
+            frame = frame.f_back
+        return None
 
     def of(self, names: dict, own: dict) -> bool | None:
         try:
@@ -345,7 +370,7 @@ class Judge:
 
     def _found(self, *places: dict) -> dict:
         """Each name as it is in the last of the places that have it."""
-        names = self._code.co_names
+        names = self._names
         return {name: each[name] for each in places for name in names if name in each}
 
 
@@ -541,6 +566,14 @@ def _where(stack: list) -> list | None:
 def _function(code) -> tuple[str, str]:
     """Not the code object, for each statement of a cell has one of its own."""
     return code.co_filename, code.co_qualname
+
+
+def _outermost(frame) -> tuple[str, str] | None:
+    """The function in which that of the frame was defined, which can share a variable."""
+    if not frame:
+        return None
+    file, function = _function(frame.f_code)
+    return file, function.split(".<locals>.")[0]
 
 
 def _frame_of(function: str, frame):

@@ -76,7 +76,7 @@ def test_fixes_reach_nothing_outside_until_one_is_the_notebook(client):
     run(client, "sent, reached = 0, []\nsent = 20\nreached.append(reaches())")
     assert run(client, "reached") == "[True]"
     said = try_fixes(client, "sent > 10", "reached.append('fix')")
-    assert "sent > 10 again" in said
+    assert "still sent > 10 at the end" in said
     run(client, "def send(much):\n    got = much * 2\n    return reaches(), got")
     run(client, "much = 9\nreached = send(much)")
     said = try_fixes(client, "got > 10", "much = 1")

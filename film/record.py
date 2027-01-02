@@ -175,7 +175,7 @@ def tries(page, camera):
     wait_until_idle(page)
     mark("nan")
     wait(3_000)
-    fixes = "rate = rate / 2", "rate = rate / 10", "grow = 0.99"
+    fixes = "rate = rate / 2", "rate = rate / 10", "grow = 1"
     tried = enter(page, "\n".join(["%%try loss > 10", *fixes]), scroll=False)
     playwright.expect(tried).to_contain_text("looking for the line")
     mark("looking")
@@ -184,7 +184,7 @@ def tries(page, camera):
     playwright.expect(tried).to_contain_text("%switch try-2", timeout=300_000)
     mark("tried")
     said = tried.inner_text()
-    assert "loss > 10 again, line 21" in said and "still loss > 10 at the end" in said
+    assert "loss > 10 again, line 21" in said
     wait(6_000)
     assert "on branch try-2" in say(page, "%switch try-2", scroll=False)
     step, loss = say(page, "step, float(loss)", scroll=False).strip("()").split(", ")

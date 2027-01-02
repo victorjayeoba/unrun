@@ -216,6 +216,32 @@ def test_another_variable_of_that_name_does_not_make_it_true_again(kernel):
     assert stopped["values"] == {"weight": "7.594"}
 
 
+def test_what_a_function_calls_does_not_see_its_variables(kernel):
+    """To `note`, the loss is the one of an earlier training."""
+    code = (
+        "def train():\n"
+        "    for loss in [1, 20, 3]:\n"
+        "        str(loss)\n"
+        "    note()\n"
+        "def note():\n"
+        "    str(0)\n"
+        "loss = 50\n"
+        "train()"
+    )
+    found, stopped, _ = found_and_stopped(kernel, "loss > 10", code)
+    assert (found["line"], found["values"]) == (2, {"loss": "20"})
+    assert stopped["values"] == {"loss": "1"}
+
+
+def test_a_running_cell_is_judged_by_what_its_function_calls_its_own(kernel):
+    client = kernel()
+    run(client, "import time\nloss = 50")
+    code = "def train(loss):\n    wait()\ndef wait():\n    time.sleep(3)\ntrain(1)"
+    start(client, code)
+    eventually(lambda: ask(client, "judge", condition="loss > 10")["place"])
+    assert ask(client, "judge", condition="loss > 10")["true"] is False
+
+
 def test_what_a_function_did_to_its_argument_counts_once(kernel):
     code = (
         "def update(weights):\n"
@@ -754,6 +780,62 @@ def test_a_fix_changes_each_name_where_it_is(kernel):
     go_on_with(client, "new = 2; rate, much = new, new // 2", "over")
     assert run(client, "print(done)") == str([3, 6, 9, *range(2, 8)])
     assert run(client, "print(rate, much, 'new' in globals())") == "7 1 False"
+
+
+# Its loss is its own. The one outside is from an earlier training, and high.
+HAS_ANOTHER_OUTSIDE = """
+import numpy as np
+def train(rate):
+    loss = 1.0
+    for step in range(30):
+        loss = loss * rate
+        seen.append(loss)
+        note(step)
+        check()
+def note(step):
+    return step
+def check():
+    loss = 99.0
+    return loss
+seen, loss = [], 50.0
+train(1.5)
+"""
+
+
+@pytest.mark.parametrize("rate, held", [(0.5, True), (1.1, False)])
+def test_a_fix_is_judged_by_the_loss_that_it_was_made_for(kernel, rate, held):
+    client = ready(kernel, "loss > 10", HAS_ANOTHER_OUTSIDE)
+    said = go_on_with(client, f"rate = {rate}", "over" if held else "found")
+    if held:
+        assert not said["true"] and said["found"] is None
+        assert said["values"] == {"loss": run(client, "print(f'{seen[-1]:.4g}')")}
+    else:
+        assert said["found"]["source"] == "loss = loss * rate"
+
+
+def test_a_function_inside_of_another_shares_its_variables(kernel):
+    code = (
+        "def train(rate):\n"
+        "    loss, seen = 1.0, []\n"
+        "    def learn():\n"
+        "        nonlocal loss\n"
+        "        loss = loss * rate\n"
+        "    for step in range(30):\n"
+        "        learn()\n"
+        "        seen.append(loss)\n"
+        "    return seen\n"
+        "done = train(1.5)"
+    )
+    client = ready(kernel, "loss > 10", code)
+    said = go_on_with(client, "rate = 0.5", "over")
+    assert not said["true"] and said["found"] is None
+    assert said["values"] == {"loss": run(client, "print(f'{done[-1]:.4g}')")}
+
+
+def test_a_fix_that_did_not_help_a_function_is_seen_at_the_end(kernel):
+    code = HAS_ANOTHER_OUTSIDE.replace("50.0", "0.0")
+    client = ready(kernel, "loss > 10", code)
+    assert go_on_with(client, "pass", "over")["true"]
 
 
 def test_a_fix_that_did_not_help_is_seen_at_the_end(kernel):

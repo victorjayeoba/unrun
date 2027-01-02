@@ -1,0 +1,17 @@
+name: find
+on: push
+permissions:
+  contents: read
+jobs:
+  find:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas matplotlib scipy scikit-learn seaborn tqdm && pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python find.py

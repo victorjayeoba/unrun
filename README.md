@@ -23,6 +23,8 @@
 
 You come back to a training, the loss is `nan`, and there is no checkpoint. unrun finds the line that did it, puts the live notebook back to just before that line, and tries your fixes from there, several at once.
 
+**You ask after it broke, and nothing had to be set up for that:** no breakpoint, no logging and no change to your code. You also land in the live kernel, just before that line, and go on from there.
+
 It can do that because the notebook's kernel runs in a [virtax](https://github.com/boxd-sh/virtax) machine, which can be captured while it works and started again from that very moment, with all of its memory, its processors and its disk.
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;You&nbsp;type&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | What you get | What virtax does for it |
@@ -42,10 +44,10 @@ It can do that because the notebook's kernel runs in a [virtax](https://github.c
 
 | You look at | In short | Where to check |
 | --- | --- | --- |
-| **What it does with virtax** | Each feature is a virtax machine started from a point: the search, the fixes, undo, rewind and branches. An idle notebook is a hibernated machine. We reported three problems to virtax on the way, and two are fixed, in [0.1.27](https://github.com/boxd-sh/virtax/issues/3052) and [0.1.28](https://github.com/boxd-sh/virtax/issues/3051). | [What it uses of virtax](#what-it-uses-of-virtax), [unrun/vm.py](unrun/vm.py) |
-| **How hard the problem is** | The kernel is replaced by an earlier one of itself in the middle of a cell, and Jupyter keeps its connection. The line that broke a loop is found although nothing watched the loop when it ran. | [What was hard](#what-was-hard), [unrun/search.py](unrun/search.py), [unrun/proxy.py](unrun/proxy.py) |
+| **What it does with virtax** | It holds a copy of the live notebook in the middle of a line, captures it there, and starts a machine for each fix from that point. Undo, rewind and branches are machines from points too. virtax answers a capture in 3 to 6 ms, before the snapshot exists, so a cell that starts then ends up inside its own undo. We found [what tells the real moment](#what-was-hard). We also reported three problems, and two are fixed, in [0.1.27](https://github.com/boxd-sh/virtax/issues/3052) and [0.1.28](https://github.com/boxd-sh/virtax/issues/3051). | [What it uses of virtax](#what-it-uses-of-virtax), [unrun/vm.py](unrun/vm.py) |
+| **How hard the problem is** | Nothing watched the loop when it ran. So one copy runs it again and counts the lines of code until the loss breaks, and a second copy stops one line before that. Both must have gone the same way through the code, or unrun says that it cannot tell. The second copy then becomes the kernel, in the middle of a cell, and Jupyter keeps its connection. | [What was hard](#what-was-hard), [unrun/search.py](unrun/search.py), [unrun/proxy.py](unrun/proxy.py) |
 | **How well it is built** | Every push runs eleven suites on a real virtax, one of which installs everything with the commands on this page. What we counted is below, and so are the [limits](#known-limits) and the rounds that failed. | [The runs](https://github.com/victorjayeoba/unrun/actions/workflows/live.yml), [Tests](#tests) |
-| **What is new** | All of it. The first commit is from 28 December 2026, and there is no earlier code. | [The commits](https://github.com/victorjayeoba/unrun/commits/main) |
+| **What is new** | Asking a notebook which line broke its training, after the fact, and landing in the live kernel before that line. We know of no other tool that does this. Among the public entries we found on GitHub on 2 January 2027, no other one is for notebooks or finds the line in a training. All of the code was written for this hackathon, from 28 December 2026 on. | [How it compares](#how-it-compares), [the commits](https://github.com/victorjayeoba/unrun/commits/main) |
 
 **What we counted**
 
@@ -56,7 +58,9 @@ It can do that because the notebook's kernel runs in a [virtax](https://github.c
 | [Fixes judged by `%%try`](#120-tries-with-three-fixes-each), in 240 tries | 720&nbsp;of&nbsp;720 | A plain Python with that fix written into the program |
 | [Programs made to mislead it](docs/spike-results.md#what-no-count-had-found), without virtax | 16,875&nbsp;of&nbsp;16,875 | The line known to break each |
 
-**What it costs:** a small cell takes about a third of a second longer, and rewriting 500 MiB takes 10 seconds instead of 0.03. A kernel has 2 CPUs, 2 GiB of memory and no GPU for now, and [restarting it deletes its files](#known-limits).
+We wrote these programs ourselves and filled them with random numbers. Nobody else's training is among them yet.
+
+**What it costs:** a small cell takes about a third of a second longer, and rewriting 500 MiB takes 10 seconds instead of 0.03. Finding the line runs a part of the code again: 26 to 88 seconds in our recordings, for trainings of 42 to 78. A kernel has 2 CPUs, 2 GiB of memory and no GPU for now, and [restarting it deletes its files](#known-limits).
 
 **Check it yourself**
 
@@ -69,7 +73,7 @@ It can do that because the notebook's kernel runs in a [virtax](https://github.c
 
 ## Contents
 
-- [How it works](#how-it-works) and [what it uses of virtax](#what-it-uses-of-virtax)
+- [How it works](#how-it-works), [what it uses of virtax](#what-it-uses-of-virtax) and [how it compares](#how-it-compares)
 - [What was hard](#what-was-hard)
 - [Run it](#run-it): [on a fresh server](#on-a-fresh-server), [with a cluster you have](#with-a-cluster-you-have), [in the notebook](#in-the-notebook), [with PyTorch](#with-pytorch)
 - [What comes back](#what-comes-back): [compared with Kishu](#what-comes-back), [searches](#200-searches-for-the-line), [tries](#120-tries-with-three-fixes-each), [rewinds](#1000-rewinds-into-a-cell)
@@ -133,6 +137,18 @@ sequenceDiagram
 | Tunnels | Jupyter's five channels. The kernel listens only inside its own machine |
 | Labels | Everything made for a kernel inherits its label, so all of it can be found and removed when something stopped halfway |
 | Pool and totals | How much room is left, to give up older snapshots before the pool is full |
+
+### How it compares
+
+| Instead of unrun | You get | What is missing |
+| --- | --- | --- |
+| An `assert` or a breakpoint, and the training once more | The line, if you put it in the right place | The training runs again from its start. unrun runs only the stretches since a snapshot again, the newest first |
+| PyTorch's [`detect_anomaly`](https://docs.pytorch.org/docs/stable/autograd.html#anomaly-detection) | The operation whose gradient became `nan` | It has to be on before the run and slows it down. A loss that is only high is no error for it |
+| A checkpoint | The weights of the last save | The line, and everything else that was in the kernel |
+| [Kishu](https://github.com/illinoisdata/kishu) | The variables after each cell, in any Jupyter and without a server | The line, and the moments inside a cell. [Ten cases in both](#what-comes-back) |
+| [whodunit](https://github.com/itssaharsh/whodunit), from this hackathon | The line in a C or C++ server, and the request that did it | Notebooks. It records the server's network packets and runs them again, which unrun does not |
+
+What unrun asks for in return: the code has to do the same when it runs again. When two copies go different ways, unrun says that it cannot tell instead of naming a line. [More on the others](docs/design.md#others-who-go-back)
 
 ## What was hard
 
@@ -424,7 +440,7 @@ virtax's developers confirmed all three reports. Two are fixed, in 0.1.27 and 0.
 **Going back**
 
 - Only the machine goes back. An email that a cell sent stays sent, a row in a database elsewhere stays there, and connections to the outside are dead after an undo.
-- `%unrun loss > 10` runs the code again, so it takes about as long as the stretch it has to look through, and longer when the copies share the processors with the notebook: 26 to 88 seconds in our recordings, for trainings of 42 to 78 seconds on a server with 4 CPUs. A loop that counts nothing, neither in a number nor in a list, gives unrun no way to see how far a slow copy has come, and it may miss the end of it. Code that does something else the second time cannot be searched, and [the guide](docs/guide.md#back-to-the-line-that-broke-it) says what that means for downloads.
+- `%unrun loss > 10` runs the code again, so it takes about as long as the stretch it has to look through, and longer when the copies share the processors with the notebook: 26 to 88 seconds in our recordings, for trainings of 42 to 78 seconds on a server with 4 CPUs. In a longer one the stretches begin [every 10 seconds in the last minute, then every minute, and after 11 minutes every ten](docs/guide.md#inside-a-long-cell). A search gives up after 10 minutes, and we have not measured one in a training of hours. A loop that counts nothing, neither in a number nor in a list, gives unrun no way to see how far a slow copy has come, and it may miss the end of it. Code that does something else the second time cannot be searched, and [the guide](docs/guide.md#back-to-the-line-that-broke-it) says what that means for downloads.
 - `%%try` needs the same, and then the rest of the cell for each fix. All of them run at once, up to eight, and share the processors. Each that holds is a branch and keeps as much room as one, until the next `%%try`.
 - A rewound loop usually runs on for 0.1 to 0.2 seconds before it stops, 0.44 at most in the 1,000 rewinds above, and for one to five when the first interrupt gets lost. One step can be half done, as with the stop button.
 - There is no snapshot while one long call into C code holds Python.

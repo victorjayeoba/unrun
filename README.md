@@ -328,7 +328,7 @@ Each of these was posted on Stack Overflow or one of its sister sites, by someon
 
 We did not pick the ones that suit unrun. A script kept every program that is complete, needs no file and breaks when it runs today, and [the list with its questions](https://github.com/victorjayeoba/unrun/commit/2801295) was public before unrun saw any of them. [How we chose them, and what they showed](docs/spike-results.md#what-other-peoples-programs-showed). [bench/bugs.py](bench/bugs.py)
 
-**What it does not tell you:** the line is where the number broke, and rarely where the mistake is. A learning rate that is too high shows up in the line that uses it. What you get for that is the kernel just before this line, with the weights and the gradient still there to look at.
+**What it does not tell you:** the line is where the number broke, and rarely where the mistake is. A learning rate that is too high shows up in the line that uses it. What you get for that is the kernel just before this line, with the weights and the gradient still there to look at. Half of these programs break inside a function, and there you look with [`%debug`](docs/guide.md#back-to-the-line-that-broke-it).
 
 <details>
 <summary><b>All 20, with the line that unrun named and what people there say was wrong</b></summary>
@@ -502,7 +502,7 @@ virtax's developers confirmed all three reports. Two are fixed, in 0.1.27 and 0.
 
 - **On real virtax:** 52 tests in ten suites, each suite on a fresh GitHub runner, for every push. They train a model and rewind it, find the line that broke it, try fixes from there, do the same with PyTorch, kill kernels, restart virtax's control plane, run until snapshots have to be given up, click through JupyterLab, and check after each test that no machine, point or disk is left. [tests/live](tests/live)
 - **This page:** [one more suite](tests/live/test_readme.py) runs the commands under "On a fresh server" as they are written here, on a GitHub runner without virtax and without package lists, and then undoes a cell in JupyterLab.
-- **Without virtax:** 516 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
+- **Without virtax:** 517 tests with a stand-in for virtax, most of them with real ipykernels. [One](tests/unit/test_random.py) plays random games of cells, undos, branches, crashes and failures of virtax, and compares what the user sees with a simple model. [tests/unit](tests/unit)
 - **The page to try:** [a test in Chrome](tests/page/test_page.py) presses every button, at the size of a desktop and of a phone, and compares what the page shows with [the recording](docs/recording.json).
 
 ```bash

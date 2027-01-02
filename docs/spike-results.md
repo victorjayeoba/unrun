@@ -438,6 +438,7 @@ All 33 answers were right. What else we saw:
 
 - **The line is rarely the mistake.** For 12 of the 20 people say that the learning rate is too high or that the inputs are too large, and unrun names the line where the loss or the weights are computed. The nearest it came is the network with two hidden layers: it names the call of the sigmoid, which has a minus where a plus belongs, and the answer there suspects that function too.
 - **An attribute shows its object.** Asked for `np.isnan(self.w_jk).any()`, unrun names the right line and then says `self: <ArtificialNeuralNetwork object at 0x7f…>` in place of the weights. So for this one answer we compared the line and not the values. It should show what the condition reads.
+- **Half of them break inside a function.** After the search its variables are not names of the notebook, because the function has ended there as with the stop button. They are still in the traceback, and `%debug` and then `up` shows them. We had not written that down anywhere. Now [the guide](guide.md#back-to-the-line-that-broke-it) says it, and a test does it.
 - **They are short.** The longest ran for 9.6 seconds. Nothing here says how unrun does in a training of hours.
 
 ## Why the room comes back late

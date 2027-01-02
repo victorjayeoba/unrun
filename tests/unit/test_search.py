@@ -15,6 +15,14 @@ for step in range(40):
     old = loss
     loss = old * 1.5
 """
+TRAINS = """
+def train():
+    weight = loss = 1.0
+    for step in range(300):
+        weight = weight + 0.1 * weight * 2
+        loss = weight * weight
+train()
+"""
 FOREVER = """
 import time
 n = 0
@@ -113,6 +121,20 @@ def test_what_a_dead_kernel_did_not_run_is_not_searched(client, proxy):
     assert "line 4: left = 0" in said and "left: 3, then 0" in said
     assert "inside cell 2" in said
     assert run(client, "left") == "3"
+
+
+def test_the_variables_of_a_function_are_there_in_the_debugger(client):
+    run(client, TRAINS, 60)
+    assert "line 5: loss = weight * weight" in run(client, "%unrun loss > 1e6", 60)
+    typed, shown = iter(["up", "p step, round(loss), round(weight)", "q"]), []
+    client.execute_interactive(
+        "%debug",
+        allow_stdin=True,
+        timeout=30,
+        stdin_hook=lambda asked: client.input(next(typed)),
+        output_hook=lambda said: shown.append(said["content"].get("text", "")),
+    )
+    assert "(37, 723456, 1021)" in "".join(shown)
 
 
 @pytest.mark.parametrize(

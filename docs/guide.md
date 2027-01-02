@@ -32,6 +32,8 @@ loss: 5.66, then 25.11
 
 All variables are as they were before that line. You can look at the batch that did it, change the learning rate, and go on from there.
 
+When the line is inside a function, its variables are not names of your notebook, so `loss` alone is a `NameError`. Run `%debug` as the next cell, type `up`, and then `p loss` shows the function's own, as they were before the line. The function itself has ended, so to go on from inside it use `%%try`, below.
+
 It works by doing the same again. unrun starts copies of the machine from its snapshots, up to three at a time, and each copy judges the condition before every line that it runs. When one has found the line, another goes there and stops one line earlier. That one becomes your notebook. Until then your notebook stays as it is, so a search that finds nothing changes nothing.
 
 - The condition is Python, with the names of your notebook: `loss != loss` finds `nan`, and so does `not loss < 10`. A name alone, like `%unrun broken`, is taken for a typing mistake. Write `broken is True`.

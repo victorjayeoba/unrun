@@ -510,11 +510,12 @@ def test_a_kernel_without_any_point_after_a_cell_goes_on(client, fake, tree):
 
 
 def test_the_next_cell_does_not_wait_for_slow_storage(client, fake, tree):
-    fake.settle_delay = 6
+    fake.settle_delay = 10
     reply_for(client, hold_much(client, fake, tree))
     asked = time.monotonic()
     assert run(client, "1 + 1") == "2"
-    assert time.monotonic() - asked < 4
+    # STORE_LIMIT once, or twice when it was sent before the other cell was done.
+    assert time.monotonic() - asked < 6
 
 
 def test_a_cell_may_take_seconds_to_stop(client, fake, tree, tmp_path):

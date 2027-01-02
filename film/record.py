@@ -1,4 +1,4 @@
-"""Records the film: a notebook on a real virtax, beside what virtax runs.
+"""Records the film: a notebook on a real virtax.
 Usage: film/record.py take|search|tries"""
 
 import base64
@@ -13,16 +13,7 @@ from test_lab import jupyterlab, open_notebook, playwright, shown_below, wait_un
 
 HERE = Path(__file__).parent
 OUT = Path("results/film")
-WINDOW = ["--force-device-scale-factor=2", "--window-size=1440,897"]
-# A terminal at the right of the notebook.
-SPLIT = """async () => {
-    const app = window.jupyterapp
-    const notebook = app.shell.currentWidget
-    const terminal = await app.commands.execute('terminal:create-new')
-    app.shell.add(terminal, 'main', { ref: notebook.id, mode: 'split-right' })
-    app.shell.collapseLeft()
-    app.shell.activateById(terminal.id)
-}"""
+WINDOW = ["--force-device-scale-factor=2.5", "--window-size=1152,735"]
 
 
 class Camera:
@@ -206,17 +197,7 @@ def main(scene):
         context.set_default_timeout(60_000)
         page = open_notebook(context, url)
         try:
-            page.evaluate(SPLIT)
-            page.locator(".xterm-helper-textarea").wait_for(state="attached")
-            page.wait_for_timeout(1_500)
-            page.keyboard.type(f"clear; exec bash {HERE}/watch.sh")
-            page.keyboard.press("Enter")
-            handle = page.locator(".lm-DockPanel-handle:not(.lm-mod-hidden)").last
-            box = handle.bounding_box()
-            page.mouse.move(box["x"] + box["width"] / 2, 400)
-            page.mouse.down()
-            page.mouse.move(850, 400, steps=5)
-            page.mouse.up()
+            page.evaluate("() => window.jupyterapp.shell.collapseLeft()")
             cells(page).last.locator(".cm-content").click()
             page.keyboard.insert_text((HERE / "model.py").read_text().strip())
             page.keyboard.press("Shift+Enter")

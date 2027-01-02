@@ -2,7 +2,7 @@ name: film
 
 on:
   push:
-    branches: [film]
+    branches: [film-light]
 
 permissions:
   contents: read
@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [take, search, tries]
-        take: [1, 2]
+        scene: [search, tries, take]
+        take: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Install unrun, and what draws and encodes

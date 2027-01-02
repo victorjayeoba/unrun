@@ -573,10 +573,11 @@
     <script>
       const byId = (id) => document.getElementById(id);
       const root = document.documentElement.classList;
-      // Without 3D, or where it would be slow, all stands under each other, and the chart takes the place of the rail.
-      const canDraw = document
-        .createElement("canvas")
-        .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+      // Without a graphics card all stands under each other, and the chart takes the place of the rail.
+      const gl = document.createElement("canvas").getContext("webgl2");
+      const card = gl?.getExtension("WEBGL_debug_renderer_info");
+      const name = card && gl.getParameter(card.UNMASKED_RENDERER_WEBGL);
+      const canDraw = gl && !/swiftshader|llvmpipe|basic render/i.test(name);
       root.toggle("live", Boolean(canDraw));
       const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches;
       // The longest that any cell is waited for here, in seconds.

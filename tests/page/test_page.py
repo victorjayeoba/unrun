@@ -17,11 +17,10 @@ SMALL = {"width": 320, "height": 640}
 IS_LIVE = "document.documentElement.classList.contains('live')"
 IS_DAY = "document.documentElement.classList.contains('day')"
 NO_WEBGL = "HTMLCanvasElement.prototype.getContext = () => null"
-# The page has no 3D where that is slow, and the machines of GitHub have no graphics card.
-SLOW_IS_FINE = """const real = HTMLCanvasElement.prototype.getContext;
-HTMLCanvasElement.prototype.getContext = function (kind, options) {
-  const allowed = { ...options, failIfMajorPerformanceCaveat: false };
-  return real.call(this, kind, allowed);
+# The machines of GitHub have no graphics card, and the page has no 3D without one.
+HAS_CARD = """const real = WebGL2RenderingContext.prototype.getParameter;
+WebGL2RenderingContext.prototype.getParameter = function (name) {
+  return name === 0x9246 ? "a graphics card" : real.call(this, name);
 };"""
 
 
@@ -53,7 +52,7 @@ def opened(chrome, address, size, webgl=True):
     page, errors = context.new_page(), []
     page.on("pageerror", errors.append)
     page.on("console", lambda said: said.type == "error" and errors.append(said.text))
-    page.add_init_script(SLOW_IS_FINE if webgl else NO_WEBGL)
+    page.add_init_script(HAS_CARD if webgl else NO_WEBGL)
     page.goto(address)
     page.locator("html.ready").wait_for()
     assert page.evaluate(IS_LIVE) == webgl
@@ -312,7 +311,7 @@ def test_the_chart_stands_in_without_a_graphics_card(chrome, address):
 
 def test_the_chart_stands_in_when_the_3d_does_not_load(chrome, address):
     page = chrome.new_page(viewport=DESKTOP, reduced_motion="reduce")
-    page.add_init_script(SLOW_IS_FINE)
+    page.add_init_script(HAS_CARD)
     page.route("**/three.module.min.js", lambda route: route.abort())
     page.goto(address)
     page.locator("html.ready").wait_for()
